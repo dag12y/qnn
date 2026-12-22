@@ -1,12 +1,19 @@
-"""Local quantum circuit execution and classical data encoding."""
+"""Local circuit execution, classical data encoding and variational circuits."""
 
 from .backend import Circuit, QuantumBackend
+from .circuit import VariationalCircuit
 from .encoding import amplitude_encode, angle_encode, basis_encode
+from .initialization import initialize_parameters
+from .layers import VariationalLayer, entanglement_edges
 
 __all__ = [
     "Circuit",
     "QuantumBackend",
+    "VariationalCircuit",
+    "VariationalLayer",
     "amplitude_encode",
     "angle_encode",
     "basis_encode",
+    "entanglement_edges",
+    "initialize_parameters",
 ]

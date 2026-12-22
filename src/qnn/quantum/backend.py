@@ -1,6 +1,6 @@
 """Exact state-vector simulation of gate-only PennyLane circuits."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 import numpy as np
@@ -44,13 +44,27 @@ class QuantumBackend:
 
     def expectation(self, circuit: Circuit, observable: Pauli, wire: int) -> float:
         """Return the expectation of Pauli X, Y or Z on one wire."""
-        self._validate_wire(wire)
-        if not isinstance(observable, str):
-            raise TypeError("observable must be a string")
-        if observable not in _PAULIS:
-            raise ValueError("observable must be X, Y or Z")
-        measurement = qml.expval(_PAULIS[observable](wire))
-        return float(self._execute(circuit, measurement))
+        return float(self.expectations(circuit, [(observable, wire)])[0])
+
+    def expectations(
+        self, circuit: Circuit, observables: Sequence[tuple[Pauli, int]]
+    ) -> NDArray[np.float64]:
+        """Record once and return one value per requested (Pauli, wire) pair."""
+        if not isinstance(observables, Sequence) or not observables:
+            raise ValueError("observables must be a nonempty ordered sequence")
+        measurements = []
+        for pair in observables:
+            if not isinstance(pair, tuple | list) or len(pair) != 2:
+                raise ValueError("each measurement must be an (observable, wire) pair")
+            observable, wire = pair
+            self._validate_wire(wire)
+            if not isinstance(observable, str):
+                raise TypeError("observable must be a string")
+            if observable not in _PAULIS:
+                raise ValueError("observable must be X, Y or Z")
+            measurements.append(qml.expval(_PAULIS[observable](wire)))
+        values = self._execute(circuit, *measurements)
+        return np.asarray(values, dtype=np.float64).reshape(-1)
 
     def _validate_wire(self, wire: int) -> None:
         if isinstance(wire, bool) or not isinstance(wire, int):
@@ -59,9 +73,9 @@ class QuantumBackend:
             raise ValueError(f"wire {wire} is outside [0, {self.num_qubits})")
 
     def _execute(
-        self, circuit: Circuit, measurement: qml.measurements.MeasurementProcess
-    ) -> np.ndarray | np.float64:
-        """Check the queued gates before adding one analytic measurement."""
+        self, circuit: Circuit, *measurements: qml.measurements.MeasurementProcess
+    ) -> np.ndarray | np.float64 | tuple[np.float64, ...]:
+        """Check the queued gates before adding analytical measurements."""
         if not callable(circuit):
             raise TypeError("circuit must be callable")
 
@@ -80,6 +94,6 @@ class QuantumBackend:
             for wire in op.wires:
                 self._validate_wire(wire)
 
-        script = qml.tape.QuantumScript(tape.operations, [measurement], shots=None)
+        script = qml.tape.QuantumScript(tape.operations, measurements, shots=None)
         (value,) = qml.execute([script], self._device, interface=None, diff_method=None)
         return value

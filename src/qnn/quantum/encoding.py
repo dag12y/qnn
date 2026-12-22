@@ -7,25 +7,7 @@ import numpy as np
 import pennylane as qml
 from numpy.typing import ArrayLike
 
-_ROTATIONS = {"RX": qml.RX, "RY": qml.RY, "RZ": qml.RZ}
-
-
-def _wires(wires: Sequence[int]) -> tuple[int, ...]:
-    """Validate wire labels locally. The backend checks the register size."""
-    if not isinstance(wires, Sequence | np.ndarray) or isinstance(wires, str | bytes):
-        raise TypeError("wires must be an ordered sequence of integers")
-    if isinstance(wires, np.ndarray) and wires.ndim != 1:
-        raise ValueError("wires must be one-dimensional")
-    if len(wires) == 0:
-        raise ValueError("wires must be nonempty")
-    if any(isinstance(w, bool) or not isinstance(w, int | np.integer) for w in wires):
-        raise TypeError("wire indices must be integers")
-    labels = tuple(int(w) for w in wires)
-    if min(labels) < 0:
-        raise ValueError("wire indices must be nonnegative")
-    if len(set(labels)) != len(labels):
-        raise ValueError("wire indices must be unique")
-    return labels
+from ._gates import ROTATIONS, validate_wires
 
 
 def _vector(data: ArrayLike) -> np.ndarray:
@@ -42,7 +24,7 @@ def _vector(data: ArrayLike) -> np.ndarray:
 
 def basis_encode(bits: ArrayLike, wires: Sequence[int]) -> None:
     """Queue an X for each 1 and an identity for each 0, in the given wire order."""
-    labels = _wires(wires)
+    labels = validate_wires(wires)
     values = _vector(bits)
     if values.size != len(labels):
         raise ValueError("expected one bit per wire")
@@ -68,13 +50,13 @@ def angle_encode(
 
     RZ on |0⟩ contributes only a global phase, leaving probabilities unchanged.
     """
-    labels = _wires(wires)
+    labels = validate_wires(wires)
     values = _vector(features)
     if values.size != len(labels):
         raise ValueError("expected one feature per wire")
     if values.dtype.kind not in "iuf":
         raise TypeError("angle features must be real numbers")
-    if not isinstance(rotation, str) or rotation not in _ROTATIONS:
+    if not isinstance(rotation, str) or rotation not in ROTATIONS:
         raise ValueError("rotation must be RX, RY or RZ")
     if isinstance(scale, bool) or not isinstance(
         scale, int | float | np.integer | np.floating
@@ -87,7 +69,7 @@ def angle_encode(
         angles = values.astype(np.float64) * float(scale)
     if not np.isfinite(angles).all():
         raise ValueError("scaled angles must be finite")
-    gate = _ROTATIONS[rotation]
+    gate = ROTATIONS[rotation]
     for angle, wire in zip(angles, labels, strict=True):
         gate(angle, wires=wire)
 
@@ -100,7 +82,7 @@ def amplitude_encode(
     Use as the first preparation in a circuit. With pad=True, append zeros to
     reach 2**len(wires) amplitudes. Real and complex inputs are supported.
     """
-    labels = _wires(wires)
+    labels = validate_wires(wires)
     values = _vector(features)
     if values.dtype.kind == "b":
         raise TypeError("amplitudes must be real or complex numbers")

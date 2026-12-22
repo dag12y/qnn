@@ -6,6 +6,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M2 covers classical data encoding.** Compare the [basis, angle and amplitude encoders](src/qnn/quantum/encoding.py) in the [encoding example](examples/m2_data_encoding.py). The [M2 walkthrough](docs/milestones/M2.md) explains what each encoding preserves and which inputs can become indistinguishable.
 
+**M3 covers variational circuits.** The [forward execution example](examples/m3_variational_circuits.py) varies individual rotation angles, compares entanglement patterns and measures ordered outputs. The [M3 walkthrough](docs/milestones/M3.md) derives the predictions and explains the parameter layout.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -20,8 +22,8 @@ The project pins Python 3.12 in `.python-version`. The lockfile records the reso
 | Tool | Role |
 | --- | --- |
 | PennyLane | Gates, circuit recording, local `default.qubit` simulation and measurements |
-| NumPy | Feature validation, scaling, normalization, analytical checks and future learning algorithms |
-| Matplotlib | Plotting dependency for experiments. Both examples run in a terminal. |
+| NumPy | Feature transformations, parameter initialization, validation and analytical checks |
+| Matplotlib | Headless parameter sweep plots |
 | Pytest and Ruff | Automated tests, lint checks and formatting |
 
 ## Run the examples
@@ -29,7 +31,10 @@ The project pins Python 3.12 in `.python-version`. The lockfile records the reso
 ```sh
 uv run python examples/m1_quantum_basics.py
 uv run python examples/m2_data_encoding.py
+uv run python examples/m3_variational_circuits.py
 ```
+
+All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. Git ignores generated artifacts.
 
 To try a circuit of your own, queue gates inside a function. Each backend call starts in the all-zero state and runs that function again.
 
@@ -77,6 +82,34 @@ print(backend.state(amplitudes))  # [1, -2, 2, 0] / 3
 
 Basis and angle encoding take one entry per selected wire. Angles are in radians after explicit scaling. The default is `RY` with scale 1. A direct `RZ` on the zero state changes only its global phase. Amplitude encoding normalizes a nonzero real or complex vector with NumPy. It requires exactly `2**len(wires)` entries unless you enable trailing zero-padding with `pad=True`.
 
+## Run a variational circuit
+
+The following circuit encodes two features once, applies one independently adjustable RY per wire, then applies CNOT from wire 0 to wire 1.
+
+```python
+import numpy as np
+
+from qnn.quantum import VariationalCircuit, angle_encode, initialize_parameters
+
+model = VariationalCircuit(2, num_layers=1, rotations=("RY",), encoder=angle_encode)
+features = np.array([np.pi / 6, np.pi / 3])
+params = initialize_parameters(model.parameter_shape, "zeros")
+params[0, 0, 0] = np.pi / 6
+
+print(model.parameter_count)  # 2
+print(model.draw(params, features))
+print(model.state(params, features))
+print(model.probabilities(params, features))  # [0.5625, 0.1875, 0.0625, 0.1875]
+outputs = [("Z", 1), ("X", 0), ("Z", 0)]
+print(model.expectations(params, outputs, features))  # [0.25, 0.75, 0.5]
+```
+
+- Parameters follow `(layers, selected wires, rotation slots)`. Each entry controls exactly one gate. By default each wire receives RX, RY and RZ, followed by a linear CNOT chain across the layer.
+- Select wires with `wires=[2, 0]` in a register of at least three qubits. The first parameter row in each layer then controls wire 2.
+- Choose `entanglement="none"`, `"linear"`, `"ring"` or `"full"`, and `entangling_gate="CNOT"` or `"CZ"`. Inspect the ordered pairs with `entanglement_edges(wires, pattern)`.
+- For reproducible random angles, use `initialize_parameters(model.parameter_shape, "small", seed=7)`. Other strategies are `"zeros"`, `"uniform"` and `"normal"`.
+- Use `VariationalLayer(wires).apply(layer_angles)` in a custom circuit or pass `model.build(params, features)` to an existing `QuantumBackend`. Its `expectations` method preserves the requested order and duplicates.
+
 ## Run tests and quality checks
 
 ```sh
@@ -87,15 +120,15 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 and M2 are implemented. The remaining milestones are a proposed sequence for review.
+M1 through M3 are implemented. M4 will cover gradients. The remaining sequence is proposed for review.
 
 | Milestone | Focus |
 | --- | --- |
 | [M1](docs/milestones/M1.md) | Exact circuit execution and analytical verification |
 | [M2](docs/milestones/M2.md) | Encode classical inputs into quantum states |
-| M3 | Design parameterized circuits and readouts |
-| M4 | Define model predictions and loss functions |
-| M5 | Implement and check gradient calculations |
+| [M3](docs/milestones/M3.md) | Variational circuits and ordered Pauli readouts |
+| M4 | Implement and check gradient calculations |
+| M5 | Define model predictions and loss functions |
 | M6 | Implement NumPy optimizers |
 | M7 | Assemble a training loop |
 | M8 | Evaluate a small supervised learning problem |
