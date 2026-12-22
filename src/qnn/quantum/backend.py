@@ -10,6 +10,8 @@ from numpy.typing import NDArray
 type Circuit = Callable[[], qml.operation.Operator | None]
 type Pauli = Literal["X", "Y", "Z"]
 
+type Product = Sequence[tuple[Pauli, int]]
+
 _PAULIS = {"X": qml.PauliX, "Y": qml.PauliY, "Z": qml.PauliZ}
 
 
@@ -27,6 +29,9 @@ class QuantumBackend:
         if num_qubits < 1:
             raise ValueError("num_qubits must be positive")
         self._device = qml.device("default.qubit", wires=num_qubits)
+        self.measurement_batches = 0
+        self.logical_evaluations = 0
+        self.observable_evaluations = 0
 
     @property
     def num_qubits(self) -> int:
@@ -58,11 +63,23 @@ class QuantumBackend:
         self, circuit: Circuit, factors: Sequence[tuple[Pauli, int]]
     ) -> float:
         """Measure one tensor product of Pauli axes on distinct register wires."""
+        return float(self._execute(circuit, qml.expval(self._product(factors))))
+
+    def batch_products(
+        self, circuit: Circuit, products: Sequence[Product], batch_size: int
+    ) -> NDArray[np.float64]:
+        """Broadcast over inputs and measure ordered products in one simulator call."""
+        if not products or type(batch_size) is not int or batch_size < 1:
+            raise ValueError("expected products and a positive batch size")
+        measurements = [qml.expval(self._product(p)) for p in products]
+        values = self._execute(circuit, *measurements, batch_size=batch_size)
+        return np.asarray(values, dtype=float).reshape(len(products), batch_size).T
+
+    def _product(self, factors: Product) -> qml.operation.Operator:
         operators = self._paulis(factors)
         if len({wire for _, wire in factors}) != len(operators):
             raise ValueError("Pauli product wires must be distinct")
-        product = qml.prod(*operators) if len(operators) > 1 else operators[0]
-        return float(self._execute(circuit, qml.expval(product)))
+        return qml.prod(*operators) if len(operators) > 1 else operators[0]
 
     def _paulis(
         self, observables: Sequence[tuple[Pauli, int]]
@@ -89,7 +106,10 @@ class QuantumBackend:
             raise ValueError(f"wire {wire} is outside [0, {self.num_qubits})")
 
     def _execute(
-        self, circuit: Circuit, *measurements: qml.measurements.MeasurementProcess
+        self,
+        circuit: Circuit,
+        *measurements: qml.measurements.MeasurementProcess,
+        batch_size: int | None = None,
     ) -> np.ndarray | np.float64 | tuple[np.float64, ...]:
         """Check the queued gates before adding analytical measurements."""
         if not callable(circuit):
@@ -104,12 +124,17 @@ class QuantumBackend:
             raise ValueError("circuit must not include measurements")
         if result is not None and not any(result is op for op in tape.operations):
             raise TypeError("circuit must return None or a queued gate")
-        if tape.batch_size is not None:
-            raise ValueError("batched circuits are unsupported")
+        if tape.batch_size != batch_size:
+            raise ValueError("unexpected batched circuit size")
         for op in tape.operations:
             for wire in op.wires:
                 self._validate_wire(wire)
 
         script = qml.tape.QuantumScript(tape.operations, measurements, shots=None)
         (value,) = qml.execute([script], self._device, interface=None, diff_method=None)
+        self.measurement_batches += 1
+        self.logical_evaluations += batch_size or 1
+        self.observable_evaluations += (batch_size or 1) * sum(
+            isinstance(m, qml.measurements.ExpectationMP) for m in measurements
+        )
         return value

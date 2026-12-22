@@ -7,8 +7,13 @@ import numpy as np
 import pennylane as qml
 from numpy.typing import ArrayLike, NDArray
 
-from .backend import Circuit, Pauli, QuantumBackend
+from .backend import Circuit, Pauli, Product, QuantumBackend
 from .layers import DEFAULT_ROTATIONS, Entangler, Pattern, VariationalLayer, _parameters
+from .spherical_encoding import (
+    encode_batch,
+    parallel_bloch_encode,
+    spherical_angle_encode,
+)
 
 type Encoder = Callable[[ArrayLike, Sequence[int]], None]
 
@@ -71,10 +76,43 @@ class VariationalCircuit:
         def circuit() -> None:
             if self.encoder is not None and data is not None:
                 self.encoder(data, self.layer.wires)
-            for layer_angles in angles:
-                self.layer._queue(layer_angles)
+            self._layers(angles)
 
         return circuit
+
+    def _layers(self, angles: NDArray[np.float64]) -> None:
+        for layer_angles in angles:
+            self.layer._queue(layer_angles)
+
+    def batch_expectations(
+        self,
+        parameters: ArrayLike | None,
+        products: Sequence[Product],
+        features: ArrayLike,
+    ) -> NDArray[np.float64]:
+        """Measure an (N, M) grid of spherical inputs and Pauli strings.
+
+        Passing None explicitly measures the unmodified encoding.
+        """
+        if self.encoder not in (parallel_bloch_encode, spherical_angle_encode):
+            raise ValueError("batch execution requires a spherical angle pair encoder")
+        data = np.asarray(features)
+        if data.ndim != 2:
+            raise ValueError("expected a matrix of spherical angles")
+        angles = (
+            None
+            if parameters is None
+            else _parameters(parameters, self.parameter_shape)
+        )
+
+        def circuit() -> None:
+            encode_batch(
+                data, self.layer.wires, separate=self.encoder is spherical_angle_encode
+            )
+            if angles is not None:
+                self._layers(angles)
+
+        return self.backend.batch_products(circuit, products, len(data))
 
     def state(
         self, parameters: ArrayLike, features: ArrayLike | None = None

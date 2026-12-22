@@ -7,7 +7,7 @@ from numpy.typing import ArrayLike
 
 from qnn._numeric import FloatArray
 from qnn.quantum import VariationalCircuit, VariationalLayer
-from qnn.quantum.backend import Pauli
+from qnn.quantum.backend import Pauli, Product
 
 from ._common import DerivativeResult, two_point_jacobian
 
@@ -15,10 +15,15 @@ from ._common import DerivativeResult, two_point_jacobian
 def parameter_shift(
     model: VariationalCircuit,
     parameters: ArrayLike,
-    observables: Sequence[tuple[Pauli, int]],
+    observables: Sequence[tuple[Pauli, int]] | Sequence[Product],
     features: ArrayLike | None = None,
+    *,
+    batched: bool = False,
 ) -> DerivativeResult:
     """Differentiate ordered expectations at fixed features, one angle at a time.
+
+    With batched=True pass ordered products and spherical rows. Jacobian rows
+    follow sample-major order. Evaluations count broadcast calls.
 
     Each M3 slot directly controls one RX, RY or RZ. Custom circuit and layer
     implementations could share or transform angles, so this rule is limited
@@ -37,6 +42,8 @@ def parameter_shift(
         raise ValueError(f"expected parameter shape {model.parameter_shape}")
 
     def expectations(angles: FloatArray) -> FloatArray:
+        if batched:
+            return model.batch_expectations(angles, observables, features).ravel()
         return model.expectations(angles, observables, features)
 
     # The Pauli generator has eigenvalues ±1/2, giving a unit frequency gap.

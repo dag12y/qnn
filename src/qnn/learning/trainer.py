@@ -23,6 +23,7 @@ from .metrics import (
 )
 from .model import QNNClassifier, QNNRegressor
 from .optimizers import Optimizer
+from .readout import spherical_gradient
 from .step import _sample_gradient
 
 _LOSSES = {
@@ -136,8 +137,8 @@ class Trainer:
     def evaluate(self, x: ArrayLike, y: ArrayLike) -> Evaluation:
         """Make one forward call per row without changing parameters or moments."""
         x, y = dataset(x, y, task=self.model.task)
-        z = np.array([self.model.expectation(row) for row in x])
         if isinstance(self.model, QNNRegressor):
+            z = self.model.raw_predictions(x)
             # Optimize in model units and report all metrics in original units.
             scaler = self.model.target_scaler
             predictions = scaler.inverse_transform(z) if scaler else z
@@ -147,6 +148,7 @@ class Trainer:
             else:
                 loss = metrics.mse if self.config.loss == "mse" else metrics.mae
             return Evaluation(loss, metrics, len(z))
+        z = np.array([self.model.expectation(row) for row in x])
         p = self.model.probabilities(z)
         scores = z if self.config.loss == "bce_logits" else p
         loss = _LOSSES[self.config.loss](scores, y).value
@@ -160,6 +162,27 @@ class Trainer:
         if isinstance(model, QNNRegressor) and model.target_scaler is not None:
             y = model.target_scaler.transform(y)
         params = model.parameters
+        if isinstance(model, QNNRegressor) and model.config.encoding in (
+            "bloch",
+            "spherical_angle",
+        ):
+            loss, gradient, evaluations = spherical_gradient(
+                model, x, y, _LOSSES[cfg.loss], cfg.method, cfg.finite_difference_step
+            )
+        else:
+            loss, gradient, evaluations = self._sample_mean(x, y, params)
+        applied = (
+            gradient
+            if cfg.max_grad_norm is None
+            else clip_gradient(gradient, cfg.max_grad_norm)
+        )
+        model.parameters = self.optimizer.step(params, applied)
+        return BatchResult(loss, gradient, applied, evaluations)
+
+    def _sample_mean(
+        self, x: np.ndarray, y: np.ndarray, params: FloatArray
+    ) -> tuple[float, FloatArray, int]:
+        model, cfg = self.model, self.config
         activation = "identity" if cfg.loss == "bce_logits" else model.config.output
         gradient = np.zeros_like(params)
         loss, evaluations = 0.0, 0
@@ -179,13 +202,7 @@ class Trainer:
             gradient += g
             evaluations += calls
         gradient /= len(y)
-        applied = (
-            gradient
-            if cfg.max_grad_norm is None
-            else clip_gradient(gradient, cfg.max_grad_norm)
-        )
-        model.parameters = self.optimizer.step(params, applied)
-        return BatchResult(loss / len(y), gradient, applied, evaluations)
+        return loss / len(y), gradient, evaluations
 
     def fit(
         self,

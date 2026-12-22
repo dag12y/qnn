@@ -27,6 +27,7 @@ from .metrics import (
 )
 from .model import ClassifierConfig, QNNClassifier, QNNRegressor, RegressorConfig
 from .optimizers import Adam, GradientDescent, Momentum, Optimizer
+from .readout import LinearReadoutRegressor, ReadoutConfig
 from .step import StepResult, learning_step
 from .trainer import (
     BatchResult,
@@ -46,11 +47,13 @@ __all__ = [
     "EpochResult",
     "Evaluation",
     "GradientDescent",
+    "LinearReadoutRegressor",
     "LossResult",
     "Momentum",
     "Optimizer",
     "QNNClassifier",
     "QNNRegressor",
+    "ReadoutConfig",
     "RegressionMetrics",
     "RegressorConfig",
     "StepResult",

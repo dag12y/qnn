@@ -44,7 +44,11 @@ def parallel_bloch_encode(
         or copies != len(labels)
     ):
         raise ValueError("copies must be a positive integer matching the wire count")
-    theta, phi = _point(point, coordinates)
+    _bloch_gates(_point(point, coordinates), labels)
+
+
+def _bloch_gates(angles: FloatArray, labels: Sequence[int]) -> None:
+    theta, phi = angles.T
     for wire in labels:
         qml.RY(theta, wires=wire)
         qml.RZ(phi, wires=wire)
@@ -60,3 +64,18 @@ def bloch_encode(
 def spherical_angle_encode(angles: ArrayLike, wires: Sequence[int]) -> None:
     """Apply independent RY(θ), RY(φ) to two wires, retaining φ even at poles."""
     angle_encode(_point(angles, "spherical"), wires, rotation="RY")
+
+
+def encode_batch(angles: ArrayLike, wires: Sequence[int], *, separate: bool) -> None:
+    """Queue the same spherical gates with one broadcast axis for samples."""
+    values = spherical_angles(angles)
+    if values.ndim != 2:
+        raise ValueError("expected an (N, 2) array of spherical angles")
+    labels = validate_wires(wires)
+    if separate:
+        if len(labels) != 2:
+            raise ValueError("separate angles require two wires")
+        for column, wire in zip(values.T, labels, strict=True):
+            qml.RY(column, wires=wire)
+    else:
+        _bloch_gates(values, labels)

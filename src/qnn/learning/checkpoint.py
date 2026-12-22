@@ -13,6 +13,7 @@ from qnn.data import Preprocessor, TargetScaler
 
 from .model import ClassifierConfig, QNNClassifier, QNNRegressor, RegressorConfig
 from .optimizers import Adam, GradientDescent, Momentum
+from .readout import LinearReadoutRegressor, ReadoutConfig
 from .trainer import Trainer, TrainingConfig, TrainingResult
 
 _OPTIMIZERS = {
@@ -67,6 +68,8 @@ def save_checkpoint(
             model="regression_qnn",
             target_scale=model.target_scaler.scale if model.target_scaler else None,
         )
+    if isinstance(model, LinearReadoutRegressor):
+        metadata.update(version=3, model="linear_readout")
     if result is not None:
         _check_progress(metadata["progress"], trainer.config, steps)
     encoded = json.dumps(metadata, allow_nan=False)
@@ -108,6 +111,8 @@ def _read(archive: np.lib.npyio.NpzFile) -> Checkpoint:
         raise ValueError("expected a checkpoint version number")
     if kind == (1, "binary_qnn") and "target_scale" not in info:
         architecture = ClassifierConfig
+    elif kind == (3, "linear_readout"):
+        architecture = ReadoutConfig
     elif kind == (2, "regression_qnn"):
         architecture = RegressorConfig
     else:
@@ -146,7 +151,11 @@ def _read(archive: np.lib.npyio.NpzFile) -> Checkpoint:
     if info["scale"] is not None:
         shape = (config.num_qubits,)
         prep = Preprocessor(array("mean", shape), array("std", shape), info["scale"])
-    if isinstance(config, RegressorConfig):
+    if isinstance(config, ReadoutConfig):
+        if prep is not None or info["target_scale"] is not None:
+            raise ValueError("readout uses original coordinates and target units")
+        model = LinearReadoutRegressor(config, params)
+    elif isinstance(config, RegressorConfig):
         scale = info["target_scale"]
         scaler = TargetScaler(scale) if scale is not None else None
         model = QNNRegressor(config, params, preprocessing=prep, target_scaler=scaler)

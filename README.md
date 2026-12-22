@@ -18,6 +18,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M7 covers spherical harmonics and quantum encoding.** The [fixed-circuit example](examples/m7_spherical_encoding.py) projects measured functions onto nine real harmonics. The [mathematical study guide](docs/milestones/M7.md) explains the single-copy degree bound, parallel copies, Pauli products and how measurement choice changes the accessible components.
 
+**M8 trains spherical regressors.** The [study](docs/milestones/M8.md) compares single and parallel Bloch encoding, separate angles and two learned Pauli-product readouts. See the [45 individual results](docs/milestones/M8-results.md) for coefficients, errors and timings.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -346,6 +348,37 @@ print(QuantumBackend(2).pauli_product(prepare, [("X", 0), ("Y", 1)]))
 
 Run `uv run python examples/m7_spherical_encoding.py` to save six PNGs, `experiment.json` and `metrics.json` under `artifacts/m7/`. All M7 circuits use fixed angles.
 
+## Train spherical regressors
+
+Run the small smoke experiment first. The standard run compares three targets, five models and three seeds. The optional long mode increases the budget to 40 epochs.
+
+```sh
+uv run python examples/m8_spherical_learning.py --mode smoke
+uv run python examples/m8_spherical_learning.py --mode standard
+uv run python examples/m8_spherical_learning.py --target combination \
+  --model double angle joint fixed --seeds 7 19 --samples 80 --epochs 15 \
+  --batch-size 8 --learning-rate 0.05 --output artifacts/m8/subset
+uv run python examples/m8_spherical_learning.py --help
+```
+
+Select `zonal`, `non_zonal` or `combination` and models `single`, `double`, `angle`, `joint` or `fixed`. The last two use nine ordered Pauli products and a trainable affine readout. Only `joint` also trains local quantum angles. Both can predict outside $[-1,1]$. The [study](docs/milestones/M8.md) explains the circuit-specific limits and actual evaluation costs.
+
+The [CLI](examples/m8_spherical_learning.py) writes under `artifacts/m8/<mode>/` by default. Modified standard settings use `artifacts/m8/custom/`. Use a separate `--output` to retain prior runs. Each directory includes figures, a summary across seeds, analytical checks and per-run configs, histories and checkpoints. After the standard run, compare a saved regressor with a newly initialized one.
+
+```python
+import numpy as np
+
+from qnn.learning import LinearReadoutRegressor, ReadoutConfig, load_checkpoint
+
+config = ReadoutConfig(rotations=("RX", "RY", "RZ"))
+model = LinearReadoutRegressor(config, np.zeros(config.parameter_shape))
+saved = load_checkpoint("artifacts/m8/standard/zonal/joint/7/checkpoint.npz")
+angles = [[0, 0], [np.pi / 2, 0]]
+print(model.predict(angles), saved.trainer.model.predict(angles))
+```
+
+The packed layout is C-order circuit angles, one weight per product and a bias. Use `ReadoutConfig(fixed=True)` to omit the angles. Both variants work with `Trainer`, `Adam` and `TrainingConfig(loss="mse")`. Only training and validation enter `fit`. The driver scores held-out and quadrature points after restoring the validation selection.
+
 ## Run tests and quality checks
 
 ```sh
@@ -356,7 +389,7 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M7, including the M6.1 regression extension, are implemented. M8 through M10 cover the remaining unit-sphere assignment.
+M1 through M8, including the M6.1 regression extension, are implemented. M9 and M10 cover the remaining unit-sphere assignment.
 
 | Milestone | Focus |
 | --- | --- |
@@ -368,7 +401,7 @@ M1 through M7, including the M6.1 regression extension, are implemented. M8 thro
 | [M6](docs/milestones/M6.md) | Dataset training, inference, validation, evaluation and checkpoints |
 | [M6.1](docs/milestones/M6.1.md) | Continuous regression and controlled function approximation |
 | [M7](docs/milestones/M7.md) | Spherical harmonic datasets, Bloch sphere encoding and parallel multi-copy encoding |
-| M8 | Train and compare QNNs on degree-two spherical harmonics |
+| [M8](docs/milestones/M8.md) | Train and compare QNNs on degree-two spherical harmonics |
 | M9 | Analyze expressivity, measurement choices, architecture and trainability |
 | M10 | Final experimental results and technical report |
 

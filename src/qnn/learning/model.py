@@ -18,7 +18,7 @@ from qnn.quantum import (
     parallel_bloch_encode,
     spherical_angle_encode,
 )
-from qnn.quantum.backend import Pauli
+from qnn.quantum.backend import Pauli, Product
 from qnn.quantum.layers import Entangler, Pattern, _parameters
 
 from .activations import expectation_to_probability, sigmoid
@@ -217,6 +217,28 @@ class QNNRegressor(_PauliModel[RegressorConfig]):
             raise TypeError("target_scaler must be a fitted TargetScaler")
         self.target_scaler = target_scaler
 
+    @property
+    def products(self) -> tuple[Product, ...]:
+        """Each scalar measurement is a one-factor Pauli product."""
+        return (self.observables,)
+
+    @property
+    def quantum_parameters(self) -> FloatArray | None:
+        return self.parameters
+
+    def readout(self, values: FloatArray) -> FloatArray:
+        return values[:, 0]
+
+    def raw_predictions(self, x: ArrayLike) -> FloatArray:
+        """Predict in model units, broadcasting spherical rows on the simulator."""
+        rows = features(x)
+        if self.config.encoding in ("bloch", "spherical_angle"):
+            values = self.circuit.batch_expectations(
+                self.quantum_parameters, self.products, rows
+            )
+            return self.readout(values)
+        return np.array([self.expectation(row) for row in rows])
+
     def forward(self, x: ArrayLike) -> float:
         """Return the expectation, undoing explicit target scaling if configured."""
         z = self.expectation(x)
@@ -226,4 +248,5 @@ class QNNRegressor(_PauliModel[RegressorConfig]):
 
     def predict(self, x: ArrayLike) -> FloatArray:
         """Return shape (N,) predictions for an (N, D) input matrix."""
-        return np.array([self.forward(row) for row in features(x)])
+        z = self.raw_predictions(x)
+        return self.target_scaler.inverse_transform(z) if self.target_scaler else z
