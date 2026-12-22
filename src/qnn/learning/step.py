@@ -46,33 +46,25 @@ class StepResult:
     evaluations: int
 
 
-def learning_step(
+def _sample_gradient(
     model: VariationalCircuit,
     parameters: ArrayLike,
     observables: Sequence[tuple[Pauli, int]],
     target: ArrayLike,
-    optimizer: Optimizer,
     *,
     features: ArrayLike | None = None,
     loss: Callable[[ArrayLike, ArrayLike], LossResult] = mse,
     activation: Literal["identity", "sigmoid", "tanh", "probability"] = "identity",
     method: Literal["parameter_shift", "finite_difference"] = "parameter_shift",
     finite_difference_step: float = DEFAULT_STEP,
-    max_grad_norm: float | None = None,
-) -> StepResult:
-    """Update one sample using an ordered vector of Pauli expectations.
-
-    Provide one target per observable. The raw gradient and its norm precede
-    optional clipping. Only the optimizer retains state between calls.
-    """
+) -> tuple[FloatArray, float, FloatArray, int]:
+    """Measure and differentiate at fixed parameters without updating state."""
     if not isinstance(activation, str) or activation not in _TRANSFORMS:
         raise ValueError("activation must be identity, sigmoid, tanh or probability")
     if method not in ("parameter_shift", "finite_difference"):
         raise ValueError("method must be parameter_shift or finite_difference")
     if not callable(loss):
         raise TypeError("loss must be callable")
-    if max_grad_norm is not None and scalar(max_grad_norm, "max_grad_norm") <= 0:
-        raise ValueError("max_grad_norm must be positive")
 
     def measure(angles: FloatArray) -> FloatArray:
         return model.expectations(angles, observables, features)
@@ -95,6 +87,43 @@ def learning_step(
     else:
         result = finite_difference(measure, params, step=finite_difference_step)
     gradient = vector_jacobian_product(result.jacobian, upstream, params.shape)
+    return prediction, value, gradient, 1 + result.evaluations
+
+
+def learning_step(
+    model: VariationalCircuit,
+    parameters: ArrayLike,
+    observables: Sequence[tuple[Pauli, int]],
+    target: ArrayLike,
+    optimizer: Optimizer,
+    *,
+    features: ArrayLike | None = None,
+    loss: Callable[[ArrayLike, ArrayLike], LossResult] = mse,
+    activation: Literal["identity", "sigmoid", "tanh", "probability"] = "identity",
+    method: Literal["parameter_shift", "finite_difference"] = "parameter_shift",
+    finite_difference_step: float = DEFAULT_STEP,
+    max_grad_norm: float | None = None,
+) -> StepResult:
+    """Update one sample using an ordered vector of Pauli expectations.
+
+    Provide one target per observable. The raw gradient and its norm precede
+    optional clipping. Only the optimizer retains state between calls.
+    """
+    if max_grad_norm is not None and scalar(max_grad_norm, "max_grad_norm") <= 0:
+        raise ValueError("max_grad_norm must be positive")
+
+    params = real_array(parameters, "parameters")
+    prediction, value, gradient, evaluations = _sample_gradient(
+        model,
+        params,
+        observables,
+        target,
+        features=features,
+        loss=loss,
+        activation=activation,
+        method=method,
+        finite_difference_step=finite_difference_step,
+    )
     norm = gradient_norm(gradient)
     applied = (
         gradient if max_grad_norm is None else clip_gradient(gradient, max_grad_norm)
@@ -108,5 +137,5 @@ def learning_step(
         applied_gradient=applied,
         updated_parameters=updated,
         update_norm=update_norm(params, updated),
-        evaluations=1 + result.evaluations,
+        evaluations=evaluations,
     )

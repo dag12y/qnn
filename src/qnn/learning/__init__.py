@@ -1,4 +1,4 @@
-"""Classical NumPy learning operations and a single-sample quantum update."""
+"""NumPy learning operations and quantum binary classification."""
 
 from .activations import (
     expectation_to_probability,
@@ -10,6 +10,7 @@ from .activations import (
     tanh,
     tanh_derivative,
 )
+from .checkpoint import Checkpoint, load_checkpoint, save_checkpoint
 from .gradient_utils import clip_gradient, gradient_norm, update_norm
 from .losses import (
     LossResult,
@@ -18,18 +19,39 @@ from .losses import (
     mae,
     mse,
 )
+from .metrics import BinaryMetrics, binary_metrics
+from .model import ClassifierConfig, QNNClassifier
 from .optimizers import Adam, GradientDescent, Momentum, Optimizer
 from .step import StepResult, learning_step
+from .trainer import (
+    BatchResult,
+    EpochResult,
+    Evaluation,
+    Trainer,
+    TrainingConfig,
+    TrainingResult,
+)
 
 __all__ = [
     "Adam",
+    "BatchResult",
+    "BinaryMetrics",
+    "Checkpoint",
+    "ClassifierConfig",
+    "EpochResult",
+    "Evaluation",
     "GradientDescent",
     "LossResult",
     "Momentum",
     "Optimizer",
+    "QNNClassifier",
     "StepResult",
+    "Trainer",
+    "TrainingConfig",
+    "TrainingResult",
     "binary_cross_entropy",
     "binary_cross_entropy_with_logits",
+    "binary_metrics",
     "clip_gradient",
     "expectation_to_probability",
     "expectation_to_probability_derivative",
@@ -37,8 +59,10 @@ __all__ = [
     "identity",
     "identity_derivative",
     "learning_step",
+    "load_checkpoint",
     "mae",
     "mse",
+    "save_checkpoint",
     "sigmoid",
     "sigmoid_derivative",
     "tanh",

@@ -41,6 +41,25 @@ class Optimizer(ABC):
         """Number of successful parameter updates since reset."""
         return self._steps
 
+    state_names: tuple[str, ...] = ()
+
+    def snapshot(self) -> tuple[int, State]:
+        """Copy the counter and accumulated arrays for a later restoration."""
+        return self.steps, tuple(value.copy() for value in self._state)
+
+    def restore(self, steps: int, state: State, shape: tuple[int, ...]) -> None:
+        """Validate the entire snapshot before replacing any optimizer state."""
+        if type(steps) is not int or steps < 0:
+            raise ValueError("invalid optimizer step count")
+        if len(state) != (len(self.state_names) if steps else 0):
+            raise ValueError("incorrect number of optimizer arrays")
+        arrays = tuple(real_array(value, "optimizer state").copy() for value in state)
+        if any(a.shape != shape for a in arrays):
+            raise ValueError("optimizer state shape mismatch")
+        if isinstance(self, Adam) and arrays and np.any(arrays[1] < 0):
+            raise ValueError("negative second moment")
+        self._steps, self._state = steps, arrays
+
     @abstractmethod
     def _propose(self, gradient: FloatArray) -> tuple[FloatArray, State]:
         """Compute a descent direction and candidate state without side effects."""
@@ -78,6 +97,8 @@ class GradientDescent(Optimizer):
 class Momentum(Optimizer):
     """Accumulate velocity as beta * previous_velocity + gradient."""
 
+    state_names = ("velocity",)
+
     def __init__(self, learning_rate: float, beta: float = 0.9) -> None:
         super().__init__(learning_rate)
         self.beta = _coefficient(beta, "beta")
@@ -95,6 +116,8 @@ class Momentum(Optimizer):
 
 class Adam(Optimizer):
     """Adam with bias-corrected moments and epsilon outside the square root."""
+
+    state_names = ("first_moment", "second_moment")
 
     def __init__(
         self,

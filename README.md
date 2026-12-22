@@ -12,16 +12,18 @@ QNN is an educational research project for building quantum neural networks from
 
 **M5 covers loss functions, optimization and a single QNN learning step.** The [optimization example](examples/m5_optimization.py) compares three NumPy optimizers on a quadratic, then fits one fixed quantum input using regression and binary classification. The [M5 walkthrough](docs/milestones/M5.md) works through the derivatives, update rules and evaluation counts.
 
+**M6 covers dataset training, inference and evaluation.** The [training example](examples/m6_train_qnn.py) fits two small binary classifiers, selects their parameters by validation loss, checks saved predictions and scores held-out samples. The [M6 walkthrough](docs/milestones/M6.md) explains the different readouts for linear and XOR classification.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
 
 ```sh
 uv python install 3.12
-uv sync
+uv sync --locked
 ```
 
-The project pins Python 3.12 in `.python-version`. The lockfile records the resolved dependencies. `uv sync` installs the local `src/qnn` package and development tools in `.venv`.
+The project pins Python 3.12 in `.python-version`. The lockfile records the resolved dependencies. `uv sync --locked` installs the local `src/qnn` package and development tools in `.venv`.
 
 | Tool | Role |
 | --- | --- |
@@ -38,6 +40,7 @@ uv run python examples/m2_data_encoding.py
 uv run python examples/m3_variational_circuits.py
 uv run python examples/m4_quantum_gradients.py
 uv run python examples/m5_optimization.py
+uv run python examples/m6_train_qnn.py
 ```
 
 All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. M4 writes derivative, step-size error and evaluation-count plots to `artifacts/m4/`. M5 saves classical convergence and QNN loss, prediction and angle trajectories to `artifacts/m5/`. Git ignores generated artifacts.
@@ -184,6 +187,58 @@ print(step.evaluations)  # 1 forward measurement + 2 shifts
 - The default method is `"parameter_shift"`. Set `method="finite_difference"` for numerical circuit derivatives. Only the measured outputs are differentiated by M4. Classical derivatives propagate through the activation and loss.
 - `GradientDescent`, `Momentum` and `Adam` implement `.step(parameters, gradient)` and `.reset()`. Pass `step.updated_parameters` and the same optimizer into a subsequent call to retain its state. Set `max_grad_norm` to enable global clipping. The result exposes both the original `.gradient` and `.applied_gradient`.
 
+## Train and evaluate a binary classifier
+
+The default M6 command runs linear and XOR classification with seed 7. Choose a single dataset or change the circuit and training settings with the CLI.
+
+```sh
+uv run python examples/m6_train_qnn.py --dataset linear --samples 80 --seed 7
+uv run python examples/m6_train_qnn.py --dataset xor --qubits 2 --layers 1 \
+  --rotations RY --entanglement linear --optimizer adam --learning-rate 0.08 \
+  --batch-size 8 --epochs 8 --resolution 32
+uv run python examples/m6_train_qnn.py --help
+```
+
+Use the Python API to split before fitting the preprocessor. Pass raw features to the model, which applies that same transformation during training and inference.
+
+```python
+from qnn.data import Preprocessor, make_dataset, stratified_split
+from qnn.learning import Adam, ClassifierConfig, QNNClassifier, Trainer, TrainingConfig
+from qnn.quantum import initialize_parameters
+
+x, y = make_dataset("linear", 80, seed=7)
+train, val, test = stratified_split(y, seed=7)
+prep = Preprocessor.fit(x[train], scale=1.1)
+config = ClassifierConfig(num_qubits=2, rotations=("RY",), wire=0)
+angles = initialize_parameters(
+    config.parameter_shape, "uniform", seed=7, low=0.25, high=0.35
+)
+model = QNNClassifier(config, angles, preprocessing=prep)
+trainer = Trainer(model, Adam(0.08), TrainingConfig(epochs=8, batch_size=8, seed=7))
+result = trainer.fit(x[train], y[train], x[val], y[val])
+print(result.selected_epoch, result.selected.validation.loss)
+print(trainer.evaluate(x[test], y[test]).metrics)
+```
+
+- `model.expectation(row)` returns a Pauli expectation. `model.forward(row)` returns the class-1 probability. `predict_proba(X)` and `predict(X)` return vectors of probabilities and labels. A probability equal to the threshold (default 0.5) predicts one.
+- `model.parameters` returns a copy. Assign a full tensor with shape `config.parameter_shape` to replace it. For XOR use `wire=1` to read the CNOT target. Other encodings are `"basis"` and `"amplitude"`, both used without the angle preprocessor.
+- `trainer.train_batch(X, y)` applies one update. `fit` records the initial and end-of-epoch metrics, then restores the minimum-validation-loss model and optimizer by default. Set `patience` to enable early stopping. Choose `method="finite_difference"` to replace parameter-shift. The [trainer](src/qnn/learning/trainer.py) also accepts `GradientDescent` and `Momentum`.
+
+### Checkpoints and artifacts
+
+The CLI writes `checkpoint.npz`, `experiment.json`, `metrics.json` and six plots per dataset under `artifacts/m6/linear/` and `artifacts/m6/xor/`. Rerunning a dataset replaces its files. For a custom run, call `save_checkpoint(path, trainer, result)` from `qnn.learning` after fitting. To load the default linear example, run the following after generating the artifacts.
+
+```python
+from qnn.learning import load_checkpoint
+
+saved = load_checkpoint("artifacts/m6/linear/checkpoint.npz")
+print(saved.progress["selected_epoch"])
+print(saved.trainer.model.predict_proba([[-1, 0], [1, 0]]))
+print(saved.trainer.model.predict([[-1, 0], [1, 0]]))
+```
+
+The archive stores JSON metadata and NumPy arrays with pickling disabled on load. The optimizer can take the next explicit batch. A new `fit` starts its own shuffle stream and early-stopping history. Exact mid-run resumption is unsupported.
+
 ## Run tests and quality checks
 
 ```sh
@@ -194,7 +249,7 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M5 are implemented. M6 will cover dataset training. The remaining sequence is proposed for review.
+M1 through M6 are implemented. M7 through M10 are research questions for future work.
 
 | Milestone | Focus |
 | --- | --- |
@@ -203,10 +258,10 @@ M1 through M5 are implemented. M6 will cover dataset training. The remaining seq
 | [M3](docs/milestones/M3.md) | Variational circuits and ordered Pauli readouts |
 | [M4](docs/milestones/M4.md) | Quantum differentiation and gradient checking |
 | [M5](docs/milestones/M5.md) | Loss functions, NumPy optimizers and single-sample learning |
-| M6 | Train on a dataset with batches and epochs |
-| M7 | Track learning curves and validation metrics |
-| M8 | Evaluate a small supervised learning problem |
-| M9 | Compare models, baselines and sensitivity to sampling |
-| M10 | Package reproducible research experiments and report results |
+| [M6](docs/milestones/M6.md) | Dataset training, inference, validation, evaluation and checkpoints |
+| M7 | Benchmark against classical baselines |
+| M8 | Investigate circuit expressivity |
+| M9 | Study gradient concentration and barren plateaus |
+| M10 | Investigate noise and finite sampling |
 
 See [AGENTS.md](AGENTS.md) for the boundary between simulation and independently implemented learning algorithms.
