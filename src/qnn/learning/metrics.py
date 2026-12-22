@@ -1,11 +1,14 @@
-"""Binary classification scores with class one positive."""
+"""Binary classification and scalar regression metrics."""
 
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from qnn.data._validation import binary
+from qnn._numeric import scalar
+from qnn.data._validation import binary, continuous
+
+from .losses import mae, mse
 
 
 @dataclass(frozen=True)
@@ -32,3 +35,32 @@ def binary_metrics(y_true: ArrayLike, y_pred: ArrayLike) -> BinaryMetrics:
         f1=2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 0.0,
         confusion_matrix=((tn, fp), (fn, tp)),
     )
+
+
+@dataclass(frozen=True)
+class RegressionMetrics:
+    """Errors in the supplied units. R² is undefined for constant targets."""
+
+    mse: float
+    rmse: float
+    mae: float
+    r2: float | None
+
+
+def regression_metrics(y_true: ArrayLike, y_pred: ArrayLike) -> RegressionMetrics:
+    """Compare equal-length vectors against a constant mean predictor."""
+    actual, predicted = continuous(y_true), continuous(y_pred)
+    squared = mse(predicted, actual).value
+    absolute = mae(predicted, actual).value
+    # Explicit equality also detects repeated decimals whose mean rounds differently.
+    r2 = None
+    if not np.all(actual == actual[0]):
+        # Normalizing both sums by the same scale avoids squaring tiny
+        # differences before forming their ratio.
+        scale = np.max(np.abs(actual))
+        centered = actual / scale
+        centered -= centered.mean()
+        with np.errstate(over="ignore"):
+            relative = (predicted - actual) / scale
+            r2 = scalar(1 - (relative @ relative) / (centered @ centered), "R²")
+    return RegressionMetrics(squared, float(np.sqrt(squared)), absolute, r2)

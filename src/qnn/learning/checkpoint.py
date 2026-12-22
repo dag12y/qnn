@@ -9,9 +9,9 @@ from zipfile import BadZipFile
 import numpy as np
 
 from qnn._numeric import FloatArray
-from qnn.data import Preprocessor
+from qnn.data import Preprocessor, TargetScaler
 
-from .model import ClassifierConfig, QNNClassifier
+from .model import ClassifierConfig, QNNClassifier, QNNRegressor, RegressorConfig
 from .optimizers import Adam, GradientDescent, Momentum
 from .trainer import Trainer, TrainingConfig, TrainingResult
 
@@ -60,6 +60,13 @@ def save_checkpoint(
         "training": asdict(trainer.config),
         "progress": None if result is None else asdict(result),
     }
+    # Keep the M6 binary schema unchanged.
+    if isinstance(model, QNNRegressor):
+        metadata.update(
+            version=2,
+            model="regression_qnn",
+            target_scale=model.target_scaler.scale if model.target_scaler else None,
+        )
     if result is not None:
         _check_progress(metadata["progress"], trainer.config, steps)
     encoded = json.dumps(metadata, allow_nan=False)
@@ -96,16 +103,19 @@ def _read(archive: np.lib.npyio.NpzFile) -> Checkpoint:
     info = json.loads(header.item())
     # Reject non-finite metadata, including overflowing JSON numbers.
     json.dumps(info, allow_nan=False)
-    if (
-        type(info["version"]) is not int
-        or info["version"] != 1
-        or info["model"] != "binary_qnn"
-    ):
+    kind = (info["version"], info["model"])
+    if type(info["version"]) is not int:
+        raise ValueError("expected a checkpoint version number")
+    if kind == (1, "binary_qnn") and "target_scale" not in info:
+        architecture = ClassifierConfig
+    elif kind == (2, "regression_qnn"):
+        architecture = RegressorConfig
+    else:
         raise ValueError("unsupported checkpoint format")
-    for key, cls in (("architecture", ClassifierConfig), ("training", TrainingConfig)):
+    for key, cls in (("architecture", architecture), ("training", TrainingConfig)):
         if set(info[key]) != {field.name for field in fields(cls)}:
             raise ValueError(f"incomplete {key}")
-    config = ClassifierConfig(**info["architecture"])
+    config = architecture(**info["architecture"])
     training = TrainingConfig(**info["training"])
     opt_class, keys = _OPTIMIZERS[info["optimizer"]]
     if set(keys) != set(info["hyperparameters"]):
@@ -136,7 +146,12 @@ def _read(archive: np.lib.npyio.NpzFile) -> Checkpoint:
     if info["scale"] is not None:
         shape = (config.num_qubits,)
         prep = Preprocessor(array("mean", shape), array("std", shape), info["scale"])
-    model = QNNClassifier(config, params, preprocessing=prep)
+    if isinstance(config, RegressorConfig):
+        scale = info["target_scale"]
+        scaler = TargetScaler(scale) if scale is not None else None
+        model = QNNRegressor(config, params, preprocessing=prep, target_scaler=scaler)
+    else:
+        model = QNNClassifier(config, params, preprocessing=prep)
     progress = info["progress"]
     if progress is not None:
         _check_progress(progress, training, steps)

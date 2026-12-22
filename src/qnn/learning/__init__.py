@@ -1,4 +1,4 @@
-"""NumPy learning operations and quantum binary classification."""
+"""NumPy learning operations and quantum classification and regression."""
 
 from .activations import (
     expectation_to_probability,
@@ -19,8 +19,13 @@ from .losses import (
     mae,
     mse,
 )
-from .metrics import BinaryMetrics, binary_metrics
-from .model import ClassifierConfig, QNNClassifier
+from .metrics import (
+    BinaryMetrics,
+    RegressionMetrics,
+    binary_metrics,
+    regression_metrics,
+)
+from .model import ClassifierConfig, QNNClassifier, QNNRegressor, RegressorConfig
 from .optimizers import Adam, GradientDescent, Momentum, Optimizer
 from .step import StepResult, learning_step
 from .trainer import (
@@ -45,6 +50,9 @@ __all__ = [
     "Momentum",
     "Optimizer",
     "QNNClassifier",
+    "QNNRegressor",
+    "RegressionMetrics",
+    "RegressorConfig",
     "StepResult",
     "Trainer",
     "TrainingConfig",
@@ -62,6 +70,7 @@ __all__ = [
     "load_checkpoint",
     "mae",
     "mse",
+    "regression_metrics",
     "save_checkpoint",
     "sigmoid",
     "sigmoid_derivative",

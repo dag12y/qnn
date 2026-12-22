@@ -1,4 +1,4 @@
-"""Binary inference with one explicitly selected Pauli measurement."""
+"""Classification and regression with one explicitly selected Pauli measurement."""
 
 from dataclasses import dataclass
 from functools import partial
@@ -8,8 +8,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from qnn._numeric import FloatArray, scalar
-from qnn.data import Preprocessor
-from qnn.data._validation import Labels, features, integer
+from qnn.data import Preprocessor, TargetScaler
+from qnn.data._validation import Labels, Task, features, integer
 from qnn.quantum import VariationalCircuit, amplitude_encode, angle_encode, basis_encode
 from qnn.quantum.backend import Pauli
 from qnn.quantum.layers import Entangler, Pattern, _parameters
@@ -18,7 +18,7 @@ from .activations import expectation_to_probability, sigmoid
 
 
 @dataclass(frozen=True)
-class ClassifierConfig:
+class _CircuitConfig:
     """Serializable architecture. Encoding always precedes the first layer."""
 
     num_qubits: int = 2
@@ -31,8 +31,6 @@ class ClassifierConfig:
     pad: bool = False
     observable: Pauli = "Z"
     wire: int = 0
-    output: Literal["probability", "sigmoid"] = "probability"
-    threshold: float = 0.5
 
     def __post_init__(self) -> None:
         integer(self.num_qubits, "num_qubits")
@@ -51,12 +49,6 @@ class ClassifierConfig:
             raise ValueError("invalid encoding or angle axis")
         if type(self.pad) is not bool or (self.pad and self.encoding != "amplitude"):
             raise ValueError("padding is only available for amplitude encoding")
-        if (
-            self.output not in ("probability", "sigmoid")
-            or not 0 <= scalar(self.threshold, "threshold") <= 1
-        ):
-            raise ValueError("invalid output transformation or threshold")
-        object.__setattr__(self, "threshold", float(self.threshold))
         if not isinstance(self.rotations, (tuple, list)) or not self.rotations:
             raise ValueError("expected a nonempty rotation sequence")
         object.__setattr__(self, "rotations", tuple(self.rotations))
@@ -67,16 +59,50 @@ class ClassifierConfig:
         return self.num_layers, self.num_qubits, len(self.rotations)
 
 
-class QNNClassifier:
-    """One class-1 probability per sample. Equal-to-threshold predicts class 1."""
+@dataclass(frozen=True)
+class ClassifierConfig(_CircuitConfig):
+    """Binary classifier readout and inclusive decision threshold."""
+
+    output: Literal["probability", "sigmoid"] = "probability"
+    threshold: float = 0.5
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (
+            self.output not in ("probability", "sigmoid")
+            or not 0 <= scalar(self.threshold, "threshold") <= 1
+        ):
+            raise ValueError("invalid output transformation or threshold")
+        object.__setattr__(self, "threshold", float(self.threshold))
+
+
+@dataclass(frozen=True)
+class RegressorConfig(_CircuitConfig):
+    """One continuous output from the chosen Pauli expectation."""
+
+    output: Literal["identity"] = "identity"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.output != "identity":
+            raise ValueError("regression requires an identity readout")
+
+
+class _PauliModel[Config: _CircuitConfig]:
+    """Share M3 circuit construction, input preparation and parameter snapshots."""
+
+    task: Task
+    config_type: type[Config]
 
     def __init__(
         self,
-        config: ClassifierConfig,
+        config: Config,
         parameters: ArrayLike,
         *,
         preprocessing: Preprocessor | None = None,
     ) -> None:
+        if not isinstance(config, self.config_type):
+            raise TypeError(f"expected {self.config_type.__name__}")
         self.config = config
         self.parameters = parameters
         if preprocessing is not None:
@@ -124,6 +150,13 @@ class QNNClassifier:
             self.circuit.expectations(self._parameters, self.observables, sample)[0]
         )
 
+
+class QNNClassifier(_PauliModel[ClassifierConfig]):
+    """One class-1 probability per sample. Equal-to-threshold predicts class 1."""
+
+    task = "classification"
+    config_type = ClassifierConfig
+
     def probabilities(self, expectations: ArrayLike) -> FloatArray:
         """Convert measured values to probabilities without another circuit call."""
         if self.config.output == "sigmoid":
@@ -141,3 +174,34 @@ class QNNClassifier:
     def predict(self, x: ArrayLike) -> Labels:
         """Return binary predictions using an inclusive threshold."""
         return (self.predict_proba(x) >= self.config.threshold).astype(np.int64)
+
+
+class QNNRegressor(_PauliModel[RegressorConfig]):
+    """Predict a continuous scalar in original units from a Pauli expectation."""
+
+    task = "regression"
+    config_type = RegressorConfig
+
+    def __init__(
+        self,
+        config: RegressorConfig,
+        parameters: ArrayLike,
+        *,
+        preprocessing: Preprocessor | None = None,
+        target_scaler: TargetScaler | None = None,
+    ) -> None:
+        super().__init__(config, parameters, preprocessing=preprocessing)
+        if target_scaler is not None and not isinstance(target_scaler, TargetScaler):
+            raise TypeError("target_scaler must be a fitted TargetScaler")
+        self.target_scaler = target_scaler
+
+    def forward(self, x: ArrayLike) -> float:
+        """Return the expectation, undoing explicit target scaling if configured."""
+        z = self.expectation(x)
+        if self.target_scaler is not None:
+            return float(self.target_scaler.inverse_transform(z))
+        return z
+
+    def predict(self, x: ArrayLike) -> FloatArray:
+        """Return shape (N,) predictions for an (N, D) input matrix."""
+        return np.array([self.forward(row) for row in features(x)])

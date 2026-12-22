@@ -1,4 +1,4 @@
-"""Training-set statistics and a fixed feature-to-angle scale."""
+"""Training-only feature and target transformations."""
 
 from dataclasses import dataclass
 
@@ -6,6 +6,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from qnn._numeric import FloatArray, real_array, scalar
+
+from ._validation import continuous
 
 
 @dataclass(frozen=True)
@@ -52,3 +54,31 @@ class Preprocessor:
         if x.ndim not in (1, 2) or x.shape[-1] != self.mean.size:
             raise ValueError("feature dimension differs from training data")
         return real_array((x - self.mean) / self.std * self.scale, "scaled features")
+
+
+@dataclass(frozen=True)
+class TargetScaler:
+    """Divide by a training-only maximum magnitude. No clipping is applied."""
+
+    scale: float
+
+    def __post_init__(self) -> None:
+        scale = scalar(self.scale, "target scale")
+        if scale <= 0:
+            raise ValueError("target scale must be positive")
+        object.__setattr__(self, "scale", scale)
+
+    @classmethod
+    def fit(cls, train_y: ArrayLike) -> "TargetScaler":
+        """Map training targets into [-1, 1]. Use scale one for all zeros."""
+        return cls(float(np.max(np.abs(continuous(train_y)))) or 1.0)
+
+    def transform(self, y: ArrayLike) -> FloatArray:
+        """Convert original targets into the units used for optimization."""
+        return real_array(continuous(y) / self.scale, "scaled targets")
+
+    def inverse_transform(self, y: ArrayLike) -> FloatArray:
+        """Convert predictions back to original target units."""
+        return real_array(
+            real_array(y, "predictions") * self.scale, "restored predictions"
+        )

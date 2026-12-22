@@ -15,8 +15,13 @@ from qnn.differentiation.finite_difference import DEFAULT_STEP, _validate_step
 
 from .gradient_utils import clip_gradient, gradient_norm
 from .losses import binary_cross_entropy, binary_cross_entropy_with_logits, mae, mse
-from .metrics import BinaryMetrics, binary_metrics
-from .model import QNNClassifier
+from .metrics import (
+    BinaryMetrics,
+    RegressionMetrics,
+    binary_metrics,
+    regression_metrics,
+)
+from .model import QNNClassifier, QNNRegressor
 from .optimizers import Optimizer
 from .step import _sample_gradient
 
@@ -77,8 +82,10 @@ class BatchResult:
 
 @dataclass(frozen=True)
 class Evaluation:
+    """Loss in optimization units and metrics in original target units."""
+
     loss: float
-    metrics: BinaryMetrics
+    metrics: BinaryMetrics | RegressionMetrics
     evaluations: int
 
 
@@ -108,14 +115,18 @@ class TrainingResult:
 
 
 class Trainer:
-    """Fit a classifier and its optimizer together, keeping test data outside fit."""
+    """Fit a classifier or regressor and select by validation loss alone."""
 
     def __init__(
         self,
-        model: QNNClassifier,
+        model: QNNClassifier | QNNRegressor,
         optimizer: Optimizer,
-        config: TrainingConfig = TrainingConfig(),
+        config: TrainingConfig | None = None,
     ) -> None:
+        if config is None:
+            config = TrainingConfig(loss="mse" if model.task == "regression" else "bce")
+        if model.task == "regression" and config.loss not in ("mse", "mae"):
+            raise ValueError("regression requires mse or mae")
         if config.loss == "bce_logits" and model.config.output != "sigmoid":
             raise ValueError("BCE with logits requires sigmoid inference")
         self.model = model
@@ -124,8 +135,18 @@ class Trainer:
 
     def evaluate(self, x: ArrayLike, y: ArrayLike) -> Evaluation:
         """Make one forward call per row without changing parameters or moments."""
-        x, y = dataset(x, y)
+        x, y = dataset(x, y, task=self.model.task)
         z = np.array([self.model.expectation(row) for row in x])
+        if isinstance(self.model, QNNRegressor):
+            # Optimize in model units and report all metrics in original units.
+            scaler = self.model.target_scaler
+            predictions = scaler.inverse_transform(z) if scaler else z
+            metrics = regression_metrics(y, predictions)
+            if scaler:
+                loss = _LOSSES[self.config.loss](z, scaler.transform(y)).value
+            else:
+                loss = metrics.mse if self.config.loss == "mse" else metrics.mae
+            return Evaluation(loss, metrics, len(z))
         p = self.model.probabilities(z)
         scores = z if self.config.loss == "bce_logits" else p
         loss = _LOSSES[self.config.loss](scores, y).value
@@ -134,8 +155,10 @@ class Trainer:
 
     def train_batch(self, x: ArrayLike, y: ArrayLike) -> BatchResult:
         """Differentiate all examples at the same angles, then update exactly once."""
-        x, y = dataset(x, y)
+        x, y = dataset(x, y, task=self.model.task)
         model, cfg = self.model, self.config
+        if isinstance(model, QNNRegressor) and model.target_scaler is not None:
+            y = model.target_scaler.transform(y)
         params = model.parameters
         activation = "identity" if cfg.loss == "bce_logits" else model.config.output
         gradient = np.zeros_like(params)
@@ -174,8 +197,10 @@ class Trainer:
         progress: Callable[[EpochResult], None] | None = None,
     ) -> TrainingResult:
         """Shuffle locally and monitor validation loss, including epoch 0."""
-        train_x, train_y = dataset(train_x, train_y)
-        validation_x, validation_y = dataset(validation_x, validation_y)
+        train_x, train_y = dataset(train_x, train_y, task=self.model.task)
+        validation_x, validation_y = dataset(
+            validation_x, validation_y, task=self.model.task
+        )
         if train_x.shape[1] != validation_x.shape[1]:
             raise ValueError("training and validation feature widths differ")
         cfg = self.config
@@ -188,7 +213,9 @@ class Trainer:
             norms = []
             calls = 0
             if epoch:
-                for x, y in iter_minibatches(train_x, train_y, cfg.batch_size, rng=rng):
+                for x, y in iter_minibatches(
+                    train_x, train_y, cfg.batch_size, rng=rng, task=self.model.task
+                ):
                     batch = self.train_batch(x, y)
                     norms.append(gradient_norm(batch.gradient))
                     calls += batch.evaluations

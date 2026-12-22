@@ -14,6 +14,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M6 covers dataset training, inference and evaluation.** The [training example](examples/m6_train_qnn.py) fits two small binary classifiers, selects their parameters by validation loss, checks saved predictions and scores held-out samples. The [M6 walkthrough](docs/milestones/M6.md) explains the different readouts for linear and XOR classification.
 
+**M6.1 adds continuous regression.** The [function approximation example](examples/m6_1_function_approximation.py) learns a shifted cosine and a product of two shifted cosines. The [M6.1 walkthrough](docs/milestones/M6.1.md) derives both circuits and reports held-out errors.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -41,6 +43,7 @@ uv run python examples/m3_variational_circuits.py
 uv run python examples/m4_quantum_gradients.py
 uv run python examples/m5_optimization.py
 uv run python examples/m6_train_qnn.py
+uv run python examples/m6_1_function_approximation.py
 ```
 
 All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. M4 writes derivative, step-size error and evaluation-count plots to `artifacts/m4/`. M5 saves classical convergence and QNN loss, prediction and angle trajectories to `artifacts/m5/`. Git ignores generated artifacts.
@@ -239,6 +242,49 @@ print(saved.trainer.model.predict([[-1, 0], [1, 0]]))
 
 The archive stores JSON metadata and NumPy arrays with pickling disabled on load. The optimizer can take the next explicit batch. A new `fit` starts its own shuffle stream and early-stopping history. Exact mid-run resumption is unsupported.
 
+## Approximate a continuous function
+
+The regressor uses the same `Trainer`, optimizer, checkpoint functions and M3 parameter layout as the classifier. Its default output is the measured Pauli expectation. Here the inputs are angles in radians, so we keep them in their original units.
+
+```python
+import numpy as np
+
+from qnn.data import random_split
+from qnn.learning import (
+    GradientDescent,
+    QNNRegressor,
+    RegressorConfig,
+    Trainer,
+    TrainingConfig,
+)
+from qnn.quantum import initialize_parameters
+
+x = np.random.default_rng(61).uniform(-np.pi, np.pi, (60, 1))
+y = np.cos(x[:, 0] + 0.7)
+train, val, test = random_split(len(x), seed=7)
+config = RegressorConfig(1, rotations=("RY",), entanglement="none", observable="Z")
+model = QNNRegressor(config, initialize_parameters(config.parameter_shape, "zeros"))
+settings = TrainingConfig(loss="mse", epochs=8, batch_size=10, seed=19)
+trainer = Trainer(model, GradientDescent(0.25), settings)
+result = trainer.fit(x[train], y[train], x[val], y[val])
+print(result.selected.validation.metrics.rmse, model.parameters)
+print(trainer.evaluate(x[test], y[test]).metrics)
+```
+
+- `forward(row)` gives a float. `predict(X)` and the required target vector both have shape `(N,)`. Use `regression_metrics(y_true, y_pred)` for MSE, RMSE, MAE and R². Constant targets give `r2=None`.
+- Omitting the trainer configuration defaults to MSE for regression. With an explicit `TrainingConfig`, specify `loss="mse"` or `loss="mae"`. Direct calls to `iter_minibatches` and `shuffle_dataset` accept `task="regression"`.
+- A Pauli expectation lies in $[-1,1]$. For larger targets, fit `TargetScaler.fit(y[train])` from `qnn.data` and pass the result as `target_scaler=` to `QNNRegressor`. Pass original targets to the trainer. Only the optimization loss uses scaled units. Predictions and metrics use original units, with no target clipping.
+
+Run `uv run python examples/m6_1_function_approximation.py` to create plots, `experiment.json`, `metrics.json` and `checkpoint.npz` under `artifacts/m6_1/cosine/` and `artifacts/m6_1/product/`.
+
+```python
+from qnn.learning import load_checkpoint
+
+saved = load_checkpoint("artifacts/m6_1/product/checkpoint.npz")
+print(saved.trainer.model.forward([0.2, -0.1]))
+print(saved.trainer.model.predict([[0.2, -0.1], [0.0, 0.0]]))
+```
+
 ## Run tests and quality checks
 
 ```sh
@@ -249,7 +295,7 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M6 are implemented. M7 through M10 are research questions for future work.
+M1 through M6 and the M6.1 regression extension are implemented. M7 through M10 cover the remaining unit-sphere assignment.
 
 | Milestone | Focus |
 | --- | --- |
@@ -259,9 +305,10 @@ M1 through M6 are implemented. M7 through M10 are research questions for future 
 | [M4](docs/milestones/M4.md) | Quantum differentiation and gradient checking |
 | [M5](docs/milestones/M5.md) | Loss functions, NumPy optimizers and single-sample learning |
 | [M6](docs/milestones/M6.md) | Dataset training, inference, validation, evaluation and checkpoints |
-| M7 | Benchmark against classical baselines |
-| M8 | Investigate circuit expressivity |
-| M9 | Study gradient concentration and barren plateaus |
-| M10 | Investigate noise and finite sampling |
+| [M6.1](docs/milestones/M6.1.md) | Continuous regression and controlled function approximation |
+| M7 | Spherical harmonic datasets, Bloch sphere encoding and multi-copy encoding |
+| M8 | Train and compare QNNs on degree-two spherical harmonics |
+| M9 | Analyze expressivity, measurement choices, architecture and trainability |
+| M10 | Final experimental results and technical report |
 
 See [AGENTS.md](AGENTS.md) for the boundary between simulation and independently implemented learning algorithms.
