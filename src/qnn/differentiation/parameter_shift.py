@@ -5,10 +5,11 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import ArrayLike
 
+from qnn._numeric import FloatArray
 from qnn.quantum import VariationalCircuit, VariationalLayer
 from qnn.quantum.backend import Pauli
 
-from ._common import DerivativeResult, FloatArray, two_point_jacobian
+from ._common import DerivativeResult, two_point_jacobian
 
 
 def parameter_shift(

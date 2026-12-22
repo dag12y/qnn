@@ -5,7 +5,7 @@ from math import prod
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ._common import FloatArray, real_array
+from qnn._numeric import FloatArray, real_array
 
 
 def vector_jacobian_product(

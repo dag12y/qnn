@@ -3,7 +3,9 @@
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ._common import DerivativeResult, Function, scalar, two_point_jacobian
+from qnn._numeric import scalar
+
+from ._common import DerivativeResult, Function, two_point_jacobian
 
 DEFAULT_STEP = 1e-5
 

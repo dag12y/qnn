@@ -6,10 +6,10 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
+from qnn._numeric import FloatArray, scalar
 from qnn.quantum import VariationalCircuit
 from qnn.quantum.backend import Pauli
 
-from ._common import FloatArray, scalar
 from .finite_difference import DEFAULT_STEP, _validate_step, finite_difference
 from .parameter_shift import parameter_shift
 

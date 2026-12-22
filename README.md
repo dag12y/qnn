@@ -10,6 +10,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M4 covers quantum differentiation.** The [gradient example](examples/m4_quantum_gradients.py) compares central differences and parameter-shift against analytical derivatives. The [M4 walkthrough](docs/milestones/M4.md) derives the two-term rule and follows a three-output Jacobian through a nonlinear classical expression.
 
+**M5 covers loss functions, optimization and a single QNN learning step.** The [optimization example](examples/m5_optimization.py) compares three NumPy optimizers on a quadratic, then fits one fixed quantum input using regression and binary classification. The [M5 walkthrough](docs/milestones/M5.md) works through the derivatives, update rules and evaluation counts.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -24,8 +26,8 @@ The project pins Python 3.12 in `.python-version`. The lockfile records the reso
 | Tool | Role |
 | --- | --- |
 | PennyLane | Gates, circuit recording, local `default.qubit` simulation and measurements |
-| NumPy | Feature transformations, parameter initialization, differentiation and analytical checks |
-| Matplotlib | Headless parameter sweep plots |
+| NumPy | Feature transformations, initialization, differentiation, losses, optimizers and analytical checks |
+| Matplotlib | Headless parameter sweeps and convergence plots |
 | Pytest and Ruff | Automated tests, lint checks and formatting |
 
 ## Run the examples
@@ -35,9 +37,10 @@ uv run python examples/m1_quantum_basics.py
 uv run python examples/m2_data_encoding.py
 uv run python examples/m3_variational_circuits.py
 uv run python examples/m4_quantum_gradients.py
+uv run python examples/m5_optimization.py
 ```
 
-All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. M4 writes derivative, step-size error and evaluation-count plots to `artifacts/m4/`. Git ignores generated artifacts.
+All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. M4 writes derivative, step-size error and evaluation-count plots to `artifacts/m4/`. M5 saves classical convergence and QNN loss, prediction and angle trajectories to `artifacts/m5/`. Git ignores generated artifacts.
 
 To try a circuit of your own, queue gates inside a function. Each backend call starts in the all-zero state and runs that function again.
 
@@ -148,6 +151,39 @@ print(polynomial.gradient)  # [-12, 4]
 
 For `M` outputs and `P` parameters, `.jacobian` has shape `(M, P)` in C order. Use `.as_tensor()` to restore the parameter axes after the output axis, or `.gradient` for a single output. Each method takes `2P` calls. The comparison takes `4P`. Features remain fixed. The two-term rule assumes one independent angle per RX, RY or RZ gate. Apply the classical chain rule after differentiating the expectations.
 
+## Take one learning step
+
+Start with a trainable angle of 0.6 radians and a fixed input of 0.2. The readout converts the Z expectation to the probability of measuring one. The target is one.
+
+```python
+import numpy as np
+
+from qnn.learning import GradientDescent, binary_cross_entropy, learning_step
+from qnn.quantum import VariationalCircuit, angle_encode
+
+model = VariationalCircuit(1, rotations=("RY",), encoder=angle_encode)
+params = np.array([[[0.6]]])
+optimizer = GradientDescent(learning_rate=0.2)
+step = learning_step(
+    model,
+    params,
+    observables=[("Z", 0)],
+    target=[1.0],
+    optimizer=optimizer,
+    features=[0.2],
+    activation="probability",
+    loss=binary_cross_entropy,
+)
+print(step.prediction, step.loss)  # Before the update, about [0.15165] and 1.88620
+print(step.gradient, step.updated_parameters)  # About [[[-2.36522]]] and [[[1.07304]]]
+print(step.evaluations)  # 1 forward measurement + 2 shifts
+```
+
+- All four losses return a scalar `.value` and a prediction-shaped `.gradient`. Choose `mse` or `mae` for regression, `binary_cross_entropy` for probabilities or `binary_cross_entropy_with_logits` for raw logits. Use the identity activation with logits.
+- The activation choices are `"identity"` (default), `"sigmoid"`, `"tanh"` and `"probability"`. Supply one target per observable, even for a single output.
+- The default method is `"parameter_shift"`. Set `method="finite_difference"` for numerical circuit derivatives. Only the measured outputs are differentiated by M4. Classical derivatives propagate through the activation and loss.
+- `GradientDescent`, `Momentum` and `Adam` implement `.step(parameters, gradient)` and `.reset()`. Pass `step.updated_parameters` and the same optimizer into a subsequent call to retain its state. Set `max_grad_norm` to enable global clipping. The result exposes both the original `.gradient` and `.applied_gradient`.
+
 ## Run tests and quality checks
 
 ```sh
@@ -158,7 +194,7 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M4 are implemented. The remaining sequence is proposed for review.
+M1 through M5 are implemented. M6 will cover dataset training. The remaining sequence is proposed for review.
 
 | Milestone | Focus |
 | --- | --- |
@@ -166,9 +202,9 @@ M1 through M4 are implemented. The remaining sequence is proposed for review.
 | [M2](docs/milestones/M2.md) | Encode classical inputs into quantum states |
 | [M3](docs/milestones/M3.md) | Variational circuits and ordered Pauli readouts |
 | [M4](docs/milestones/M4.md) | Quantum differentiation and gradient checking |
-| M5 | Define model predictions and loss functions |
-| M6 | Implement NumPy optimizers |
-| M7 | Assemble a training loop |
+| [M5](docs/milestones/M5.md) | Loss functions, NumPy optimizers and single-sample learning |
+| M6 | Train on a dataset with batches and epochs |
+| M7 | Track learning curves and validation metrics |
 | M8 | Evaluate a small supervised learning problem |
 | M9 | Compare models, baselines and sensitivity to sampling |
 | M10 | Package reproducible research experiments and report results |
