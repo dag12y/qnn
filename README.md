@@ -16,6 +16,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M6.1 adds continuous regression.** The [function approximation example](examples/m6_1_function_approximation.py) learns a shifted cosine and a product of two shifted cosines. The [M6.1 walkthrough](docs/milestones/M6.1.md) derives both circuits and reports held-out errors.
 
+**M7 covers spherical harmonics and quantum encoding.** The [fixed-circuit example](examples/m7_spherical_encoding.py) projects measured functions onto nine real harmonics. The [mathematical study guide](docs/milestones/M7.md) explains the single-copy degree bound, parallel copies, Pauli products and how measurement choice changes the accessible components.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -44,6 +46,7 @@ uv run python examples/m4_quantum_gradients.py
 uv run python examples/m5_optimization.py
 uv run python examples/m6_train_qnn.py
 uv run python examples/m6_1_function_approximation.py
+uv run python examples/m7_spherical_encoding.py
 ```
 
 All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. M4 writes derivative, step-size error and evaluation-count plots to `artifacts/m4/`. M5 saves classical convergence and QNN loss, prediction and angle trajectories to `artifacts/m5/`. Git ignores generated artifacts.
@@ -285,6 +288,64 @@ print(saved.trainer.model.forward([0.2, -0.1]))
 print(saved.trainer.model.predict([[0.2, -0.1], [0.0, 0.0]]))
 ```
 
+## Explore functions on the unit sphere
+
+Use `qnn.data` for geometry, sampling and real harmonics. Cartesian points have final axis `(x, y, z)`. Spherical points have final axis `(theta, phi)` in radians, measured from +z and around from +x respectively. The coefficient order is increasing degree, then increasing signed order. The five degree-two entries occupy positions 4 through 8.
+
+```python
+import numpy as np
+
+from qnn.analysis import harmonic_gram, project_harmonics
+from qnn.data import (
+    HARMONIC_ORDER,
+    cartesian_to_spherical,
+    harmonic_combination,
+    make_spherical_dataset,
+    real_harmonic,
+    sphere_quadrature,
+)
+
+points, weights = sphere_quadrature(6, 12)
+print(np.max(np.abs(harmonic_gram(points, weights) - np.eye(9))))
+values = real_harmonic(points, 2, 0)
+coefficients = project_harmonics(points, values, weights)
+print(HARMONIC_ORDER, coefficients)  # Unit coefficient at index 6.
+print(harmonic_combination(points, coefficients)[:3])
+print(cartesian_to_spherical(points[:3]))
+
+data = make_spherical_dataset("non_zonal", 80, seed=7)
+print(data.points.shape, data.angles.shape, data.targets.shape, data.target_range)
+```
+
+- `sample_sphere(n, seed=7)` samples uniformly in surface area. `angular_grid()` provides regular display angles. `sphere_quadrature()` returns Cartesian nodes and area weights for integration. Use `spherical_to_cartesian` to convert angle arrays.
+- `real_harmonics(points, max_degree=2)` returns the whole basis. Harmonic evaluators also accept angle pairs with `coordinates="spherical"`.
+- The normalized targets are `"Y00"`, `"Y10"`, `"Y20"` and `"Y22"`. Choose `"zonal"` or `"non_zonal"` for bounded quadratic functions. For `"combination"` supply five coefficients in order −2 through 2. The optional positive `target_scale` divides the function explicitly.
+
+### Compare fixed quantum readouts
+
+```python
+from functools import partial
+
+import numpy as np
+
+from qnn.data import make_spherical_dataset
+from qnn.learning import QNNRegressor, RegressorConfig
+from qnn.quantum import QuantumBackend, parallel_bloch_encode
+
+data = make_spherical_dataset("zonal", 80, seed=7)
+config = RegressorConfig(2, encoding="bloch", wire=1)
+model = QNNRegressor(config, np.zeros(config.parameter_shape))
+z_squared = model.predict(data.angles)  # CNOT followed by target Z
+np.testing.assert_allclose((3 * z_squared - 1) / 2, data.targets, atol=1e-12)
+
+prepare = partial(parallel_bloch_encode, data.angles[0], [0, 1], copies=2)
+print(QuantumBackend(2).pauli_product(prepare, [("X", 0), ("Y", 1)]))
+```
+
+`bloch_encode` prepares one wire. `parallel_bloch_encode` prepares one copy per selected wire from the same angles. Both accept a unit vector with `coordinates="cartesian"`. The corresponding model identifiers are `"bloch"` and `"bloch_cartesian"`. The `"spherical_angle"` baseline uses `spherical_angle_encode` for separate RY rotations on exactly two wires. These encoders take unstandardized coordinates. The affine calculation above is an analytical reference. The regressor itself returns a single Pauli expectation.
+
+Run `uv run python examples/m7_spherical_encoding.py` to save six PNGs, `experiment.json` and `metrics.json` under `artifacts/m7/`. All M7 circuits use fixed angles.
+
 ## Run tests and quality checks
 
 ```sh
@@ -295,7 +356,7 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M6 and the M6.1 regression extension are implemented. M7 through M10 cover the remaining unit-sphere assignment.
+M1 through M7, including the M6.1 regression extension, are implemented. M8 through M10 cover the remaining unit-sphere assignment.
 
 | Milestone | Focus |
 | --- | --- |
@@ -306,7 +367,7 @@ M1 through M6 and the M6.1 regression extension are implemented. M7 through M10 
 | [M5](docs/milestones/M5.md) | Loss functions, NumPy optimizers and single-sample learning |
 | [M6](docs/milestones/M6.md) | Dataset training, inference, validation, evaluation and checkpoints |
 | [M6.1](docs/milestones/M6.1.md) | Continuous regression and controlled function approximation |
-| M7 | Spherical harmonic datasets, Bloch sphere encoding and multi-copy encoding |
+| [M7](docs/milestones/M7.md) | Spherical harmonic datasets, Bloch sphere encoding and parallel multi-copy encoding |
 | M8 | Train and compare QNNs on degree-two spherical harmonics |
 | M9 | Analyze expressivity, measurement choices, architecture and trainability |
 | M10 | Final experimental results and technical report |

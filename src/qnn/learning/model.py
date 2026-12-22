@@ -10,7 +10,14 @@ from numpy.typing import ArrayLike
 from qnn._numeric import FloatArray, scalar
 from qnn.data import Preprocessor, TargetScaler
 from qnn.data._validation import Labels, Task, features, integer
-from qnn.quantum import VariationalCircuit, amplitude_encode, angle_encode, basis_encode
+from qnn.quantum import (
+    VariationalCircuit,
+    amplitude_encode,
+    angle_encode,
+    basis_encode,
+    parallel_bloch_encode,
+    spherical_angle_encode,
+)
 from qnn.quantum.backend import Pauli
 from qnn.quantum.layers import Entangler, Pattern, _parameters
 
@@ -26,7 +33,9 @@ class _CircuitConfig:
     rotations: tuple[str, ...] = ("RY",)
     entanglement: Pattern = "linear"
     entangling_gate: Entangler = "CNOT"
-    encoding: Literal["angle", "basis", "amplitude"] = "angle"
+    encoding: Literal[
+        "angle", "basis", "amplitude", "bloch", "bloch_cartesian", "spherical_angle"
+    ] = "angle"
     angle_axis: Literal["RX", "RY", "RZ"] = "RY"
     pad: bool = False
     observable: Pauli = "Z"
@@ -45,8 +54,18 @@ class _CircuitConfig:
             "angle",
             "basis",
             "amplitude",
+            "bloch",
+            "bloch_cartesian",
+            "spherical_angle",
         ) or self.angle_axis not in ("RX", "RY", "RZ"):
             raise ValueError("invalid encoding or angle axis")
+        if self.encoding == "spherical_angle" and self.num_qubits != 2:
+            raise ValueError("separate spherical angles require two qubits")
+        if (
+            self.encoding in ("bloch", "bloch_cartesian", "spherical_angle")
+            and self.angle_axis != "RY"
+        ):
+            raise ValueError("spherical encoders have fixed rotation axes")
         if type(self.pad) is not bool or (self.pad and self.encoding != "amplitude"):
             raise ValueError("padding is only available for amplitude encoding")
         if not isinstance(self.rotations, (tuple, list)) or not self.rotations:
@@ -115,6 +134,9 @@ class _PauliModel[Config: _CircuitConfig]:
         encoders = {
             "angle": partial(angle_encode, rotation=config.angle_axis),
             "basis": basis_encode,
+            "bloch": parallel_bloch_encode,
+            "bloch_cartesian": partial(parallel_bloch_encode, coordinates="cartesian"),
+            "spherical_angle": spherical_angle_encode,
             "amplitude": partial(amplitude_encode, pad=config.pad),
         }
         self.circuit = VariationalCircuit(

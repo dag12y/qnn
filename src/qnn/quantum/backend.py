@@ -50,9 +50,26 @@ class QuantumBackend:
         self, circuit: Circuit, observables: Sequence[tuple[Pauli, int]]
     ) -> NDArray[np.float64]:
         """Record once and return one value per requested (Pauli, wire) pair."""
+        measurements = [qml.expval(op) for op in self._paulis(observables)]
+        values = self._execute(circuit, *measurements)
+        return np.asarray(values, dtype=np.float64).reshape(-1)
+
+    def pauli_product(
+        self, circuit: Circuit, factors: Sequence[tuple[Pauli, int]]
+    ) -> float:
+        """Measure one tensor product of Pauli axes on distinct register wires."""
+        operators = self._paulis(factors)
+        if len({wire for _, wire in factors}) != len(operators):
+            raise ValueError("Pauli product wires must be distinct")
+        product = qml.prod(*operators) if len(operators) > 1 else operators[0]
+        return float(self._execute(circuit, qml.expval(product)))
+
+    def _paulis(
+        self, observables: Sequence[tuple[Pauli, int]]
+    ) -> list[qml.operation.Operator]:
         if not isinstance(observables, Sequence) or not observables:
             raise ValueError("observables must be a nonempty ordered sequence")
-        measurements = []
+        operators = []
         for pair in observables:
             if not isinstance(pair, tuple | list) or len(pair) != 2:
                 raise ValueError("each measurement must be an (observable, wire) pair")
@@ -62,9 +79,8 @@ class QuantumBackend:
                 raise TypeError("observable must be a string")
             if observable not in _PAULIS:
                 raise ValueError("observable must be X, Y or Z")
-            measurements.append(qml.expval(_PAULIS[observable](wire)))
-        values = self._execute(circuit, *measurements)
-        return np.asarray(values, dtype=np.float64).reshape(-1)
+            operators.append(_PAULIS[observable](wire))
+        return operators
 
     def _validate_wire(self, wire: int) -> None:
         if isinstance(wire, bool) or not isinstance(wire, int):
