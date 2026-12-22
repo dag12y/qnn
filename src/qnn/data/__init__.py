@@ -16,7 +16,11 @@ from .sphere import (
     sphere_quadrature,
     spherical_to_cartesian,
 )
-from .spherical_datasets import SphericalDataset, make_spherical_dataset
+from .spherical_datasets import (
+    SphericalDataset,
+    degree_two_matrix,
+    make_spherical_dataset,
+)
 from .splitting import Split, random_split, stratified_split
 
 __all__ = [
@@ -27,6 +31,7 @@ __all__ = [
     "TargetScaler",
     "angular_grid",
     "cartesian_to_spherical",
+    "degree_two_matrix",
     "harmonic_combination",
     "iter_minibatches",
     "make_dataset",

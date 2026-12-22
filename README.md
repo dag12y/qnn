@@ -20,6 +20,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M8 trains spherical regressors.** The [study](docs/milestones/M8.md) compares single and parallel Bloch encoding, separate angles and two learned Pauli-product readouts. See the [45 individual results](docs/milestones/M8-results.md) for coefficients, errors and timings.
 
+**M9 analyzes expressivity and training.** The [mathematical study](docs/milestones/M9.md) derives the restricted approximation floors, tests depth and measurement choices and explains the effect of symmetric initialization. The [per-seed appendix](docs/milestones/M9-results.md) compares the saved M8 fits with new controls and a classical harmonic regression.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -379,6 +381,17 @@ print(model.predict(angles), saved.trainer.model.predict(angles))
 
 The packed layout is C-order circuit angles, one weight per product and a bias. Use `ReadoutConfig(fixed=True)` to omit the angles. Both variants work with `Trainer`, `Adam` and `TrainingConfig(loss="mse")`. Only training and validation enter `fit`. The driver scores held-out and quadrature points after restoring the validation selection.
 
+## Analyze spherical learning
+
+The [M9 example](examples/m9_expressivity_analysis.py) reads the matching saved M8 matrix, including joint checkpoints. If those ignored artifacts are missing, first run the corresponding M8 command above. M9 reuses the depth-one fits and runs only the additional zonal experiments.
+
+```sh
+uv run python examples/m9_expressivity_analysis.py --mode smoke
+uv run python examples/m9_expressivity_analysis.py --mode standard
+```
+
+Use `--source` to specify a saved M8 matrix and `--output` for a fresh results directory. The default is `artifacts/m9/<mode>/` with a numeric suffix on repeat runs. See [accounting and reproducibility](docs/milestones/M9.md#7-accounting-and-reproducibility) for file names and evaluation costs.
+
 ## Run tests and quality checks
 
 ```sh
@@ -389,7 +402,7 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M8, including the M6.1 regression extension, are implemented. M9 and M10 cover the remaining unit-sphere assignment.
+M1 through M9, including the M6.1 regression extension, are implemented. M10 remains.
 
 | Milestone | Focus |
 | --- | --- |
@@ -402,7 +415,7 @@ M1 through M8, including the M6.1 regression extension, are implemented. M9 and 
 | [M6.1](docs/milestones/M6.1.md) | Continuous regression and controlled function approximation |
 | [M7](docs/milestones/M7.md) | Spherical harmonic datasets, Bloch sphere encoding and parallel multi-copy encoding |
 | [M8](docs/milestones/M8.md) | Train and compare QNNs on degree-two spherical harmonics |
-| M9 | Analyze expressivity, measurement choices, architecture and trainability |
+| [M9](docs/milestones/M9.md) | Analyze expressivity, measurement choices, architecture and trainability |
 | M10 | Final experimental results and technical report |
 
 See [AGENTS.md](AGENTS.md) for the boundary between simulation and independently implemented learning algorithms.

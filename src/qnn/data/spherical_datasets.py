@@ -35,7 +35,11 @@ class SphericalDataset:
     target_range: tuple[float, float]
 
 
-def _quadratic_range(c: FloatArray) -> tuple[float, float]:
+def degree_two_matrix(coefficients: ArrayLike) -> FloatArray:
+    """Return Q for r.T @ Q @ r in M7 order m = -2 through 2."""
+    c = real_array(coefficients, "coefficients")
+    if c.shape != (5,):
+        raise ValueError("expected five degree-two coefficients")
     # Write 3z² - 1 as 2z² - x² - y² on the sphere. The extrema of
     # r.T @ A @ r on unit vectors are the extreme eigenvalues of A.
     xy, yz, zonal, xz, diff = c * [
@@ -46,7 +50,11 @@ def _quadratic_range(c: FloatArray) -> tuple[float, float]:
         _SECTORAL,
     ]
     matrix = [[diff - zonal, xy, xz], [xy, -diff - zonal, yz], [xz, yz, 2 * zonal]]
-    eigenvalues = np.linalg.eigvalsh(matrix)
+    return np.asarray(matrix)
+
+
+def _quadratic_range(c: FloatArray) -> tuple[float, float]:
+    eigenvalues = np.linalg.eigvalsh(degree_two_matrix(c))
     return float(eigenvalues[0]), float(eigenvalues[-1])
 
 
