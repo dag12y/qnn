@@ -1,0 +1,85 @@
+"""Exact state-vector simulation of gate-only PennyLane circuits."""
+
+from collections.abc import Callable
+from typing import Literal
+
+import numpy as np
+import pennylane as qml
+from numpy.typing import NDArray
+
+type Circuit = Callable[[], qml.operation.Operator | None]
+type Pauli = Literal["X", "Y", "Z"]
+
+_PAULIS = {"X": qml.PauliX, "Y": qml.PauliY, "Z": qml.PauliZ}
+
+
+class QuantumBackend:
+    """Run each circuit from the all-zero state on a local default.qubit device.
+
+    Circuits are zero-argument functions that queue gates and return None or
+    one of those gates. Bind parameters with a closure or functools.partial.
+    The backend supplies the measurement.
+    """
+
+    def __init__(self, num_qubits: int) -> None:
+        if isinstance(num_qubits, bool) or not isinstance(num_qubits, int):
+            raise TypeError("num_qubits must be an integer")
+        if num_qubits < 1:
+            raise ValueError("num_qubits must be positive")
+        self._device = qml.device("default.qubit", wires=num_qubits)
+
+    @property
+    def num_qubits(self) -> int:
+        """Number of wires, indexed from zero."""
+        return len(self._device.wires)
+
+    def state(self, circuit: Circuit) -> NDArray[np.complex128]:
+        """Return amplitudes in binary order with wire 0 as the leading bit."""
+        return np.asarray(self._execute(circuit, qml.state()), dtype=np.complex128)
+
+    def probabilities(self, circuit: Circuit) -> NDArray[np.float64]:
+        """Return the joint computational basis probabilities in state order."""
+        measurement = qml.probs(wires=self._device.wires)
+        return np.asarray(self._execute(circuit, measurement), dtype=np.float64)
+
+    def expectation(self, circuit: Circuit, observable: Pauli, wire: int) -> float:
+        """Return the expectation of Pauli X, Y or Z on one wire."""
+        self._validate_wire(wire)
+        if not isinstance(observable, str):
+            raise TypeError("observable must be a string")
+        if observable not in _PAULIS:
+            raise ValueError("observable must be X, Y or Z")
+        measurement = qml.expval(_PAULIS[observable](wire))
+        return float(self._execute(circuit, measurement))
+
+    def _validate_wire(self, wire: int) -> None:
+        if isinstance(wire, bool) or not isinstance(wire, int):
+            raise TypeError("wire must be an integer")
+        if not 0 <= wire < self.num_qubits:
+            raise ValueError(f"wire {wire} is outside [0, {self.num_qubits})")
+
+    def _execute(
+        self, circuit: Circuit, measurement: qml.measurements.MeasurementProcess
+    ) -> np.ndarray | np.float64:
+        """Check the queued gates before adding one analytic measurement."""
+        if not callable(circuit):
+            raise TypeError("circuit must be callable")
+
+        with qml.tape.QuantumTape() as tape:
+            result = circuit()
+
+        if tape.measurements or any(
+            isinstance(op, qml.ops.MidMeasure) for op in tape.operations
+        ):
+            raise ValueError("circuit must not include measurements")
+        if result is not None and not any(result is op for op in tape.operations):
+            raise TypeError("circuit must return None or a queued gate")
+        if tape.batch_size is not None:
+            raise ValueError("batched circuits are unsupported")
+        for op in tape.operations:
+            for wire in op.wires:
+                self._validate_wire(wire)
+
+        script = qml.tape.QuantumScript(tape.operations, [measurement], shots=None)
+        (value,) = qml.execute([script], self._device, interface=None, diff_method=None)
+        return value
