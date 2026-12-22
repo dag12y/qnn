@@ -8,6 +8,8 @@ QNN is an educational research project for building quantum neural networks from
 
 **M3 covers variational circuits.** The [forward execution example](examples/m3_variational_circuits.py) varies individual rotation angles, compares entanglement patterns and measures ordered outputs. The [M3 walkthrough](docs/milestones/M3.md) derives the predictions and explains the parameter layout.
 
+**M4 covers quantum differentiation.** The [gradient example](examples/m4_quantum_gradients.py) compares central differences and parameter-shift against analytical derivatives. The [M4 walkthrough](docs/milestones/M4.md) derives the two-term rule and follows a three-output Jacobian through a nonlinear classical expression.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root.
@@ -22,7 +24,7 @@ The project pins Python 3.12 in `.python-version`. The lockfile records the reso
 | Tool | Role |
 | --- | --- |
 | PennyLane | Gates, circuit recording, local `default.qubit` simulation and measurements |
-| NumPy | Feature transformations, parameter initialization, validation and analytical checks |
+| NumPy | Feature transformations, parameter initialization, differentiation and analytical checks |
 | Matplotlib | Headless parameter sweep plots |
 | Pytest and Ruff | Automated tests, lint checks and formatting |
 
@@ -32,9 +34,10 @@ The project pins Python 3.12 in `.python-version`. The lockfile records the reso
 uv run python examples/m1_quantum_basics.py
 uv run python examples/m2_data_encoding.py
 uv run python examples/m3_variational_circuits.py
+uv run python examples/m4_quantum_gradients.py
 ```
 
-All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. Git ignores generated artifacts.
+All examples work in a terminal. M3 saves a sweep of the Pauli-Z expectation against the RY angle to `artifacts/m3/ry_sweep.png`. M4 writes derivative, step-size error and evaluation-count plots to `artifacts/m4/`. Git ignores generated artifacts.
 
 To try a circuit of your own, queue gates inside a function. Each backend call starts in the all-zero state and runs that function again.
 
@@ -110,6 +113,41 @@ print(model.expectations(params, outputs, features))  # [0.25, 0.75, 0.5]
 - For reproducible random angles, use `initialize_parameters(model.parameter_shape, "small", seed=7)`. Other strategies are `"zeros"`, `"uniform"` and `"normal"`.
 - Use `VariationalLayer(wires).apply(layer_angles)` in a custom circuit or pass `model.build(params, features)` to an existing `QuantumBackend`. Its `expectations` method preserves the requested order and duplicates.
 
+## Differentiate circuit outputs
+
+Use `finite_difference` for real scalar or vector functions. Use `parameter_shift` for ordered Pauli expectations from an M3 circuit. Both return a `DerivativeResult` with a Jacobian, parameter shape and actual evaluation count.
+
+```python
+import numpy as np
+
+from qnn.differentiation import (
+    check_gradients,
+    finite_difference,
+    parameter_shift,
+    vector_jacobian_product,
+)
+from qnn.quantum import VariationalCircuit, angle_encode
+
+model = VariationalCircuit(1, rotations=("RY",), encoder=angle_encode)
+features = [np.pi / 6]
+params = np.array([[[np.pi / 6]]])
+outputs = [("Z", 0), ("X", 0)]
+y = model.expectations(params, outputs, features)
+result = parameter_shift(model, params, outputs, features)
+print(result.jacobian)  # Two rows, one column, approximately [[-0.8660254], [0.5]]
+print(result.evaluations)  # 2
+
+# For g(y) = y[0]² + y[1], the upstream derivatives are [2*y[0], 1].
+gradient = vector_jacobian_product(result.jacobian, [2 * y[0], 1], params.shape)
+print(gradient)  # [[[-0.3660254]]]
+print(check_gradients(model, params, outputs, features).passed)  # True
+
+polynomial = finite_difference(lambda x: x[0] ** 2 * x[1], [2.0, -3.0])
+print(polynomial.gradient)  # [-12, 4]
+```
+
+For `M` outputs and `P` parameters, `.jacobian` has shape `(M, P)` in C order. Use `.as_tensor()` to restore the parameter axes after the output axis, or `.gradient` for a single output. Each method takes `2P` calls. The comparison takes `4P`. Features remain fixed. The two-term rule assumes one independent angle per RX, RY or RZ gate. Apply the classical chain rule after differentiating the expectations.
+
 ## Run tests and quality checks
 
 ```sh
@@ -120,14 +158,14 @@ uv run ruff format --check .
 
 ## Ten-milestone roadmap
 
-M1 through M3 are implemented. M4 will cover gradients. The remaining sequence is proposed for review.
+M1 through M4 are implemented. The remaining sequence is proposed for review.
 
 | Milestone | Focus |
 | --- | --- |
 | [M1](docs/milestones/M1.md) | Exact circuit execution and analytical verification |
 | [M2](docs/milestones/M2.md) | Encode classical inputs into quantum states |
 | [M3](docs/milestones/M3.md) | Variational circuits and ordered Pauli readouts |
-| M4 | Implement and check gradient calculations |
+| [M4](docs/milestones/M4.md) | Quantum differentiation and gradient checking |
 | M5 | Define model predictions and loss functions |
 | M6 | Implement NumPy optimizers |
 | M7 | Assemble a training loop |
