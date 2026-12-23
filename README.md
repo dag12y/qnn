@@ -1,6 +1,10 @@
 # QNN
 
-QNN is an educational research project for building quantum neural networks from first principles. We use PennyLane to run circuits and standard NumPy to implement the mathematics of learning independently.
+QNN studies how variational quantum circuits learn degree-two spherical harmonics. PennyLane executes the quantum gates and measurements. Our NumPy implementation handles spherical data, circuit parameter management, differentiation, regression, optimization and harmonic analysis.
+
+**Final technical report** · [Read the self-contained PDF](reports/technical_report.pdf) or [open the Markdown source](reports/technical_report.md). The report derives the approximation limits, compares five models over three targets and examines depth, initialization and measurement choices.
+
+The results concern small noiseless simulations, three seeds and 12 held-out directions per fit. A classical fit in the known five-harmonic basis recovered the targets to floating-point precision. These experiments establish no quantum computational advantage.
 
 **M1 covers exact quantum simulation.** Start with the [quantum basics example](examples/m1_quantum_basics.py) and its [mathematical walkthrough](docs/milestones/M1.md). The example prints circuit diagrams, amplitudes, probabilities and Pauli-Z expectations in the terminal.
 
@@ -352,6 +356,10 @@ Run `uv run python examples/m7_spherical_encoding.py` to save six PNGs, `experim
 
 ## Train spherical regressors
 
+**Preserve the original results before reproducing them.** Git ignores `artifacts/`. Keep a separate copy of `artifacts/m7/`, `artifacts/m8/standard/` and `artifacts/m9/standard/` for offline access to the original figures, metrics and checkpoints. The Markdown report uses relative figure paths. The PDF embeds its figures.
+
+To regenerate the evidence in a fresh checkout, prepare the locked environment, run the M7 example above, then run M8 followed by M9 in standard mode. Use matching modes for smoke checks. For offline reproduction, provision Python and the locked packages in advance. Timings depend on the machine.
+
 Run the small smoke experiment first. The standard run compares three targets, five models and three seeds. The optional long mode increases the budget to 40 epochs.
 
 ```sh
@@ -398,11 +406,10 @@ Use `--source` to specify a saved M8 matrix and `--output` for a fresh results d
 uv run pytest -v
 uv run ruff check .
 uv run ruff format --check .
+git diff --check
 ```
 
-## Ten-milestone roadmap
-
-M1 through M9, including the M6.1 regression extension, are implemented. M10 remains.
+## Completed milestones
 
 | Milestone | Focus |
 | --- | --- |
@@ -416,6 +423,6 @@ M1 through M9, including the M6.1 regression extension, are implemented. M10 rem
 | [M7](docs/milestones/M7.md) | Spherical harmonic datasets, Bloch sphere encoding and parallel multi-copy encoding |
 | [M8](docs/milestones/M8.md) | Train and compare QNNs on degree-two spherical harmonics |
 | [M9](docs/milestones/M9.md) | Analyze expressivity, measurement choices, architecture and trainability |
-| M10 | Final experimental results and technical report |
+| [M10](reports/technical_report.pdf) | Final experimental results, reproducibility and technical report |
 
 See [AGENTS.md](AGENTS.md) for the boundary between simulation and independently implemented learning algorithms.
